@@ -1,20 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import {
   FileText, ShieldCheck, Sparkles, Upload, CheckCircle2, Calculator,
-  BookOpen, Scale, Printer, ArrowRight, ArrowLeft, Lock, LogOut,
+  BookOpen, Printer, ArrowRight, ArrowLeft, Lock, LogOut,
   Server, AlertCircle, Crown, Check, History, Receipt, X, Plus,
   Trash2, Lightbulb, Edit3, Landmark, Briefcase, Home, Sprout,
-  Building2, FileCheck2, LayoutDashboard, BadgeCheck, Sun, Moon,
-  FolderOpen, ArrowUpRight, Save, ShieldAlert, Eye, RotateCcw
+  FileCheck2, LayoutDashboard, BadgeCheck, Sun, Moon,
+  FolderOpen, ArrowUpRight, Save, ShieldAlert, Eye, RotateCcw,
+  HelpCircle, MessageSquareWarning
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
 
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+
 const EMPTY_PROFILE = {
-  tax_year: 'TY2026',
+  tax_year: 'TY2027',
   is_active_filer: true,
   pseb_registered: false,
   has_salary: true,
-  has_freelance: true,
+  has_freelance: false,
   has_rental: false,
   has_agri: false,
   has_prior_return: true,
@@ -46,12 +49,12 @@ const EMPTY_PROFILE = {
   expense_other_personal: 0,
 };
 
-const FALLBACK_GENERIC_TIP = {
+const GENERIC_FREE_TIP = {
   id: 'generic_sec236_wht',
   section: 'Section 236 & 151 — Adjustable Advance Tax',
   title: 'Claim Advance Tax Already Paid on Mobile Bills, Electricity & Bank Profit',
   explanation:
-    'Every month, 15% advance tax on mobile load/postpaid bills and 7.5%–12% on domestic electricity bills above Rs. 25,000 is deducted under Section 236. Download your annual tax certificates from Jazz/Zong/Telenor/Ufone and LESCO/K-Electric/SNGPL and enter them in IRIS Code 920100 to directly reduce your tax payable or generate a refund.',
+    'Advance tax deducted on mobile load/postpaid bills, electricity bills above Rs. 25,000, and bank profits under Sections 236 and 151 is adjustable against your final tax liability. Download your annual tax certificates from your telecom provider, utility company, and bank to enter in IRIS Code 920100.',
   estimated_pkr_saved: 18000,
 };
 
@@ -73,11 +76,29 @@ async function safeParseJson(res) {
   }
 }
 
+function getRequiredTier(profile) {
+  if (profile.has_rental || profile.has_agri) return 'extended';
+  if (profile.has_salary && profile.has_freelance) return 'extended';
+  return 'standard';
+}
+
+// Fahm Brand Mark: Lowercase "f" with a single mint dot (Business Plan Section 6.1)
+function FahmLogo({ size = 'md' }) {
+  const box = size === 'sm' ? 'w-8 h-8 text-lg' : 'w-9 h-9 text-xl';
+  return (
+    <div
+      className={`${box} rounded-xl bg-slate-900 dark:bg-slate-800 border border-slate-700/70 text-white font-extrabold flex items-center justify-center relative select-none shadow-sm`}
+    >
+      <span className="leading-none tracking-tighter">f</span>
+      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 ml-0.5 mt-2" />
+    </div>
+  );
+}
+
 export default function App() {
-  // Theme state (persisted in localStorage + applied to <html> class & root container)
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('taxly_theme');
+      const saved = localStorage.getItem('fahm_theme');
       if (saved === 'dark' || saved === 'light') return saved;
       return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     }
@@ -91,12 +112,12 @@ export default function App() {
     } else {
       root.classList.remove('dark');
     }
-    localStorage.setItem('taxly_theme', theme);
+    localStorage.setItem('fahm_theme', theme);
   }, [theme]);
 
   // Navigation & Auth State
-  const [view, setView] = useState('home'); // 'home' | 'auth' | 'app'
-  const [workspaceSection, setWorkspaceSection] = useState('wizard'); // 'wizard' | 'tips_vault' | 'history'
+  const [view, setView] = useState('home');
+  const [workspaceSection, setWorkspaceSection] = useState('wizard');
   const [authMode, setAuthMode] = useState('login');
 
   const [session, setSession] = useState(null);
@@ -104,8 +125,7 @@ export default function App() {
   const [recentReturns, setRecentReturns] = useState([]);
   const [savedTipsBundle, setSavedTipsBundle] = useState({
     plan: 'free',
-    tips: [FALLBACK_GENERIC_TIP],
-    locked_count: 4,
+    tips: [GENERIC_FREE_TIP],
     is_personalized: false,
   });
 
@@ -121,17 +141,23 @@ export default function App() {
   const [statementFiles, setStatementFiles] = useState([]);
   const [extractedKeys, setExtractedKeys] = useState([]);
   const [extractionSummary, setExtractionSummary] = useState('');
+  const [isSimulatedPreview, setIsSimulatedPreview] = useState(false);
   const [step3Filter, setStep3Filter] = useState('all');
 
-  // Save, Finalize & Duplicate Year Check State
+  // Save, Finalize & 1-Revision Enforcement State
   const [isRevisedReturn, setIsRevisedReturn] = useState(false);
   const [savingReturn, setSavingReturn] = useState(false);
   const [finalizingReturn, setFinalizingReturn] = useState(false);
   const [returnActionMsg, setReturnActionMsg] = useState('');
   const [confirmFinalizeOpen, setConfirmFinalizeOpen] = useState(false);
 
+  // Consultant Escalation Modal State (Tier 3 Support)
+  const [consultantModalOpen, setConsultantModalOpen] = useState(false);
+  const [consultantNotes, setConsultantNotes] = useState('');
+  const [consultantMsg, setConsultantMsg] = useState('');
+
   const [loading, setLoading] = useState(false);
-  const [upgrading, setUpgrading] = useState(false);
+  const [upgradingTier, setUpgradingTier] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [result, setResult] = useState(null);
   const [activeTab, setActiveTab] = useState('form');
@@ -140,12 +166,19 @@ export default function App() {
   const [lawUploadMsg, setLawUploadMsg] = useState('');
 
   const isLoggedIn = Boolean(session && userProfile);
-  const isPro = userProfile?.plan === 'pro' || userProfile?.role === 'admin';
+  const userPlan = userProfile?.plan || 'free'; // 'free' | 'standard' | 'extended'
+  const isAdmin = userProfile?.role === 'admin';
+  const isPaid = userPlan === 'standard' || userPlan === 'extended' || isAdmin;
+  const neededTier = getRequiredTier(profile);
+  const needsUpgradeToExtended = userPlan === 'standard' && neededTier === 'extended' && !isAdmin;
 
-  // Detect if the currently selected tax_year has already been finalized & filed
-  const filedReturnForSelectedYear = recentReturns.find(
+  // Filing & 1-Revision Check for the selected tax year
+  const returnsForSelectedYear = recentReturns.filter(
     (r) => r.tax_year === profile.tax_year && r.status === 'filed'
   );
+  const filedReturnForSelectedYear = returnsForSelectedYear[0] || null;
+  const revisionsUsedForYear = returnsForSelectedYear.filter((r) => r.is_revised).length;
+  const hasRevisionRemaining = revisionsUsedForYear < 1;
   const isSelectedYearLocked = Boolean(filedReturnForSelectedYear && !isRevisedReturn);
 
   useEffect(() => {
@@ -178,17 +211,12 @@ export default function App() {
         new Date(b.filed_at || b.created_at || 0).getTime() -
         new Date(a.filed_at || a.created_at || 0).getTime()
     );
-
-    const filedYears = new Set(
-      sorted.filter((r) => r.status === 'filed').map((r) => r.tax_year)
-    );
+    const filedYears = new Set(sorted.filter((r) => r.status === 'filed').map((r) => r.tax_year));
     const seenDraftYears = new Set();
 
     return sorted.filter((r) => {
       if (r.status === 'draft') {
-        // Hide draft if this tax year is already finalized (unless it's a newer revised draft)
         if (filedYears.has(r.tax_year) && !r.is_revised) return false;
-        // Keep only the single latest draft per tax year
         if (seenDraftYears.has(r.tax_year)) return false;
         seenDraftYears.add(r.tax_year);
       }
@@ -198,7 +226,7 @@ export default function App() {
 
   const mergeLocalReturns = (userId, serverReturns) => {
     try {
-      const localRaw = localStorage.getItem(`taxly_returns_${userId}`);
+      const localRaw = localStorage.getItem(`fahm_returns_${userId}`);
       const localList = localRaw ? JSON.parse(localRaw) : [];
       const seenIds = new Set(serverReturns.map((r) => r.id));
       const merged = [...serverReturns];
@@ -206,7 +234,7 @@ export default function App() {
         if (!seenIds.has(lr.id)) merged.push(lr);
       });
       const cleaned = normalizeReturnsList(merged);
-      localStorage.setItem(`taxly_returns_${userId}`, JSON.stringify(cleaned));
+      localStorage.setItem(`fahm_returns_${userId}`, JSON.stringify(cleaned));
       return cleaned;
     } catch {
       return normalizeReturnsList(serverReturns);
@@ -215,9 +243,8 @@ export default function App() {
 
   const persistLocalReturn = (userId, record) => {
     try {
-      const key = `taxly_returns_${userId}`;
+      const key = `fahm_returns_${userId}`;
       const existing = JSON.parse(localStorage.getItem(key) || '[]');
-      // Remove any existing draft for the same tax_year when saving a new draft or finalizing
       const filtered = existing.filter((r) => {
         if (r.id === record.id) return false;
         if (r.tax_year === record.tax_year && r.status === 'draft') return false;
@@ -233,7 +260,7 @@ export default function App() {
 
   const syncBackendProfile = async (accessToken, redirectToApp = false) => {
     try {
-      const res = await fetch('/api/me', {
+      const res = await fetch(`${API_BASE_URL}/api/me`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (res.ok) {
@@ -241,23 +268,17 @@ export default function App() {
         setUserProfile(data.user);
         setRecentReturns(mergeLocalReturns(data.user.id, data.recent_returns || []));
 
-        const cacheKey = `taxly_tips_${data.user.id}`;
+        const cacheKey = `fahm_tips_${data.user.id}`;
         if (data.saved_tips_bundle?.tips?.length > 0) {
           setSavedTipsBundle(data.saved_tips_bundle);
           localStorage.setItem(cacheKey, JSON.stringify(data.saved_tips_bundle));
         } else {
           const cached = localStorage.getItem(cacheKey);
-          if (cached) {
-            setSavedTipsBundle(JSON.parse(cached));
-          }
+          if (cached) setSavedTipsBundle(JSON.parse(cached));
         }
 
-        if (redirectToApp) {
-          setView('app');
-        }
-        if (data.user.role === 'admin') {
-          fetchAdminStatus(accessToken);
-        }
+        if (redirectToApp) setView('app');
+        if (data.user.role === 'admin') fetchAdminStatus(accessToken);
       }
     } catch {
       // Backend offline
@@ -287,7 +308,7 @@ export default function App() {
         });
         if (error) throw error;
         if (!data.session) {
-          setAuthError('Account created! Please verify your email inbox before signing in.');
+          setAuthError('Account created! Please check your email to verify before signing in.');
           setAuthMode('login');
         }
       } else {
@@ -309,43 +330,52 @@ export default function App() {
     setResult(null);
     setExtractedKeys([]);
     setStatementFiles([]);
+    setIsSimulatedPreview(false);
     setIsRevisedReturn(false);
     setReturnActionMsg('');
   };
 
-  const handleUpgradeToPro = async () => {
+  const handleSubscribeTier = async (tier) => {
     if (!session) {
       setAuthMode('signup');
       setView('auth');
       return;
     }
-    setUpgrading(true);
+    setUpgradingTier(tier);
+    setErrorMsg('');
     try {
-      const res = await fetch('/api/upgrade-pro', {
+      const res = await fetch(`${API_BASE_URL}/api/subscribe`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${session.access_token}` },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ tier }),
       });
       const data = await safeParseJson(res);
       if (res.ok) {
         setUserProfile(data.user);
-        if (data.saved_tips_bundle) {
-          setSavedTipsBundle(data.saved_tips_bundle);
-          localStorage.setItem(`taxly_tips_${data.user.id}`, JSON.stringify(data.saved_tips_bundle));
-        }
+        setIsSimulatedPreview(false);
         setView('app');
-        if (step === 4 && result) {
-          await handleAnalyze(true);
-        }
+      } else {
+        // Fallback local state update if offline
+        setUserProfile((prev) => ({ ...prev, plan: tier }));
+        setIsSimulatedPreview(false);
+        setView('app');
       }
+    } catch {
+      setUserProfile((prev) => ({ ...prev, plan: tier }));
+      setIsSimulatedPreview(false);
+      setView('app');
     } finally {
-      setUpgrading(false);
+      setUpgradingTier('');
     }
   };
 
   const fetchAdminStatus = async (accessToken = session?.access_token) => {
     if (!accessToken) return;
     try {
-      const res = await fetch('/api/admin/status', {
+      const res = await fetch(`${API_BASE_URL}/api/admin/status`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (res.ok) setAdminData(await safeParseJson(res));
@@ -361,7 +391,7 @@ export default function App() {
     formData.append('file', file);
     setLawUploadMsg('Indexing statutory PDF...');
     try {
-      const res = await fetch('/api/admin/upload-law', {
+      const res = await fetch(`${API_BASE_URL}/api/admin/upload-law`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.access_token}` },
         body: formData,
@@ -390,15 +420,39 @@ export default function App() {
     setStatementFiles((prev) => prev.filter((_, idx) => idx !== indexToRemove));
   };
 
+  // Free Tier Simulated Preview (zero Gemini/Groq API calls, no file storage)
+  const handleRunSimulatedFreePreview = () => {
+    setIsSimulatedPreview(true);
+    setExtractedKeys(['annual_salary', 'wht_salary_sec149', 'wht_telecom_sec236', 'opening_wealth']);
+    setProfile((prev) => ({
+      ...prev,
+      annual_salary: 1800000,
+      wht_salary_sec149: 82500,
+      wht_telecom_sec236: 14500,
+      opening_wealth: 950000,
+    }));
+    setExtractionSummary(
+      'ILLUSTRATIVE SAMPLE PREVIEW (Free Tier): These are placeholder numbers showing how Fahm structures extracted fields. Your uploaded files were NOT processed, read, or stored, and no AI API request was made.'
+    );
+    setStep3Filter('all');
+    setStep(3);
+  };
+
+  // Paid Tier Real Gemini API Extraction
   const handleExtractDocs = async () => {
     if (!session) return;
+    if (!isPaid) {
+      handleRunSimulatedFreePreview();
+      return;
+    }
+
     setLoading(true);
     setErrorMsg('');
     try {
       const formData = new FormData();
       statementFiles.forEach((f) => formData.append('files', f));
 
-      const res = await fetch('/api/extract-documents', {
+      const res = await fetch(`${API_BASE_URL}/api/extract-documents`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.access_token}` },
         body: formData,
@@ -406,6 +460,7 @@ export default function App() {
       const data = await safeParseJson(res);
       if (!res.ok) throw new Error(data.detail || 'Extraction failed');
 
+      setIsSimulatedPreview(Boolean(data.is_simulated_preview));
       const keys = data.extracted_keys || [];
       setExtractedKeys(keys);
       setExtractionSummary(data.summary || '');
@@ -429,38 +484,46 @@ export default function App() {
     }
   };
 
-  const handleAnalyze = async (forcePro = false) => {
+  const handleAnalyze = async () => {
     if (!session) return;
+    if (!isPaid || needsUpgradeToExtended) {
+      setErrorMsg(
+        needsUpgradeToExtended
+          ? 'Rental, agricultural, or combined income sources require the Extended plan (PKR 400/year).'
+          : `Subscribe to ${
+              neededTier === 'extended' ? 'Extended (PKR 400/year)' : 'Standard (PKR 200/year)'
+            } to run the deterministic tax calculation and prepare your Form 114(1) & Form 116 return.`
+      );
+      return;
+    }
+
     setLoading(true);
     setErrorMsg('');
     setReturnActionMsg('');
     try {
       const formData = new FormData();
       formData.append('payload_json', JSON.stringify(profile));
-      if (isPro || forcePro) {
-        statementFiles.forEach((f) => formData.append('files', f));
-      }
+      statementFiles.forEach((f) => formData.append('files', f));
 
-      const res = await fetch('/api/analyze-tax', {
+      const res = await fetch(`${API_BASE_URL}/api/analyze-tax`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${session.access_token}` },
         body: formData,
       });
       const data = await safeParseJson(res);
-      if (!res.ok) throw new Error(data.detail || 'Analysis failed');
+      if (!res.ok) throw new Error(data.detail || 'Tax calculation failed');
       setResult(data);
       setStep(4);
 
       if (data.tax_calculation?.potential_savings?.length > 0 && userProfile?.id) {
         const newBundle = {
-          plan: data.plan,
+          plan: userPlan,
           tips: data.tax_calculation.potential_savings,
-          locked_count: data.tax_calculation.locked_tips_count || 0,
-          is_personalized: data.plan === 'pro',
+          is_personalized: true,
           source_tax_year: data.tax_calculation.tax_year,
         };
         setSavedTipsBundle(newBundle);
-        localStorage.setItem(`taxly_tips_${userProfile.id}`, JSON.stringify(newBundle));
+        localStorage.setItem(`fahm_tips_${userProfile.id}`, JSON.stringify(newBundle));
       }
 
       syncBackendProfile(session.access_token, false);
@@ -471,19 +534,8 @@ export default function App() {
     }
   };
 
-  // SAVE RETURN AS DRAFT
   const handleSaveReturnDraft = async () => {
-    {!isSelectedYearLocked && (
-                      <button
-                        onClick={handleSaveReturnDraft}
-                        disabled={savingReturn}
-                        className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-950 border border-emerald-200 dark:border-emerald-800 px-4 py-2 rounded-xl flex items-center gap-1.5 transition"
-                      >
-                        <Save className="w-3.5 h-3.5" />
-                        {savingReturn ? 'Saving Draft...' : 'Save Return (Draft)'}
-                      </button>
-                    )}
-    if (!result || !userProfile) return;
+    if (!result || !userProfile || isSelectedYearLocked) return;
     setSavingReturn(true);
     setReturnActionMsg('');
     setErrorMsg('');
@@ -509,7 +561,7 @@ export default function App() {
     };
 
     try {
-      const res = await fetch('/api/returns/save', {
+      const res = await fetch(`${API_BASE_URL}/api/returns/save`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -532,25 +584,25 @@ export default function App() {
       } else {
         persistLocalReturn(userProfile.id, draftRecord);
       }
-      setReturnActionMsg(
-        `Draft return for ${profile.tax_year} saved to Filing History. You can resume or finalize it anytime.`
-      );
+      setReturnActionMsg(`Draft for ${profile.tax_year} saved to Filing History.`);
     } catch {
       persistLocalReturn(userProfile.id, draftRecord);
-      setReturnActionMsg(
-        `Draft return for ${profile.tax_year} saved locally to Filing History.`
-      );
+      setReturnActionMsg(`Draft for ${profile.tax_year} saved to Filing History.`);
     } finally {
       setSavingReturn(false);
     }
   };
 
-  // FINALIZE & LOCK RETURN FOR THE SELECTED TAX YEAR
   const handleFinalizeReturn = async () => {
     if (!result || !userProfile) return;
     if (isSelectedYearLocked) {
+      setErrorMsg(`Return for ${profile.tax_year} is already finalized.`);
+      setConfirmFinalizeOpen(false);
+      return;
+    }
+    if (isRevisedReturn && !hasRevisionRemaining) {
       setErrorMsg(
-        `Return for ${profile.tax_year} is already filed. Enable "Revised Return (Sec 114(6))" if you want to file an amendment.`
+        `You have already used your 1 included revision for ${profile.tax_year}. Escalate to a Fahm tax consultant for further amendments.`
       );
       setConfirmFinalizeOpen(false);
       return;
@@ -583,7 +635,7 @@ export default function App() {
     };
 
     try {
-      const res = await fetch('/api/returns/finalize', {
+      const res = await fetch(`${API_BASE_URL}/api/returns/finalize`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -597,9 +649,9 @@ export default function App() {
         }),
       });
 
-      if (res.status === 409) {
+      if (res.status === 409 || res.status === 403) {
         const errData = await safeParseJson(res);
-        throw new Error(errData.detail || `Return for ${profile.tax_year} has already been filed.`);
+        throw new Error(errData.detail || 'Cannot finalize return.');
       }
 
       if (res.ok) {
@@ -616,7 +668,7 @@ export default function App() {
       setConfirmFinalizeOpen(false);
       setIsRevisedReturn(false);
       setReturnActionMsg(
-        `Return for ${profile.tax_year} has been finalized and marked as FILED. Duplicate filings for ${profile.tax_year} are now protected.`
+        `Return for ${profile.tax_year} finalized and recorded. Remember: Fahm prepares your figures—enter them on the FBR IRIS portal to submit.`
       );
     } catch (err) {
       setErrorMsg(err.message || 'Could not finalize return.');
@@ -626,7 +678,32 @@ export default function App() {
     }
   };
 
-  // LOAD A SAVED DRAFT OR FILED RETURN FROM HISTORY
+  const handleConsultantEscalation = async (e) => {
+    e.preventDefault();
+    if (!consultantNotes.trim()) return;
+    try {
+      await fetch(`${API_BASE_URL}/api/consultant-escalation`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session?.access_token}`,
+        },
+        body: JSON.stringify({
+          tax_year: profile.tax_year,
+          notes: consultantNotes,
+        }),
+      });
+    } catch {
+      // ignore offline
+    }
+    setConsultantMsg('Your request has been logged for review by a Fahm part-time tax consultant.');
+    setConsultantNotes('');
+    setTimeout(() => {
+      setConsultantModalOpen(false);
+      setConsultantMsg('');
+    }, 1800);
+  };
+
   const handleLoadHistoryReturn = (ret) => {
     const snap = ret.snapshot_json;
     if (snap?.profile && snap?.result) {
@@ -635,10 +712,8 @@ export default function App() {
       setIsRevisedReturn(Boolean(ret.is_revised));
       setReturnActionMsg(
         ret.status === 'filed'
-          ? `Viewing finalized return for ${ret.tax_year} (Filed ${new Date(
-              ret.filed_at || ret.created_at
-            ).toLocaleDateString()}).`
-          : `Loaded saved draft for ${ret.tax_year}.`
+          ? `Viewing finalized return for ${ret.tax_year}.`
+          : `Resumed saved draft for ${ret.tax_year}.`
       );
       setWorkspaceSection('wizard');
       setStep(4);
@@ -686,8 +761,15 @@ export default function App() {
 
   const renderFieldBadge = (key) =>
     isExtracted(key) ? (
-      <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/70 px-2 py-0.5 rounded-md">
-        <CheckCircle2 className="w-3 h-3" /> Auto-Extracted
+      <span
+        className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md border ${
+          isSimulatedPreview
+            ? 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+            : 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-800/70'
+        }`}
+      >
+        <CheckCircle2 className="w-3 h-3" />
+        {isSimulatedPreview ? 'Simulated Sample' : 'Extracted'}
       </span>
     ) : (
       <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-2 py-0.5 rounded-md">
@@ -703,7 +785,9 @@ export default function App() {
         key={key}
         className={`p-3.5 rounded-xl border transition-all ${
           extracted
-            ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
+            ? isSimulatedPreview
+              ? 'bg-amber-50/40 dark:bg-amber-950/15 border-amber-200 dark:border-amber-800/60'
+              : 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
             : 'bg-white dark:bg-slate-900/80 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
         }`}
       >
@@ -734,47 +818,47 @@ export default function App() {
     {
       id: 'bank',
       title: 'Annual Bank Statement (All Active Accounts)',
-      why: 'Auto-extracts bank profit, Section 151/231A WHT, and categorizes your living expenses for Form 116.',
+      why: 'Extracts bank profit, Section 151 WHT, and household outflows for Form 116 reconciliation.',
     },
     {
       id: 'telecom_utilities',
-      title: 'Mobile Network & Electricity / Gas Utility WHT Certificates (Section 236)',
-      why: 'Annual tax certificates from Jazz/Zong/Telenor/Ufone and LESCO/K-Electric/SNGPL bills to claim adjustable advance tax.',
+      title: 'Mobile Network & Electricity / Gas Utility WHT Certificates (Sec 236)',
+      why: 'Annual tax certificates from mobile operators and utility bills to claim adjustable advance tax.',
     },
     profile.has_salary && {
       id: 'salary',
       title: 'Employer Salary Tax Certificate (Section 149)',
-      why: 'Auto-extracts gross annual salary and exact tax already deducted by your employer.',
+      why: 'Extracts gross annual salary and tax already withheld by your employer.',
     },
     profile.has_freelance && {
       id: 'prc',
       title: 'Bank Proceeds Realization Certificates (PRC — Section 154A)',
-      why: 'Auto-extracts foreign IT/software export remittances and 0.25% / 1% export tax withheld.',
+      why: 'Extracts foreign IT/software export remittances and 0.25% / 1% export tax withheld.',
     },
     profile.has_rental && {
       id: 'rent',
       title: 'Tenancy Agreement & Provincial Property Tax Challan',
-      why: 'Auto-extracts gross rent (for 20% Section 15A repair deduction) and adjustable property tax.',
+      why: 'Extracts gross rent (for 20% Section 15A repair deduction) and adjustable property tax.',
     },
     profile.has_agri && {
       id: 'agri',
       title: 'Agricultural Income Passbook / Provincial Agri Tax Receipt',
-      why: 'Documents exempt agricultural inflows (Section 41) to justify Form 116 asset growth.',
+      why: 'Documents exempt agricultural inflows (Section 41) for federal Form 116 reconciliation.',
     },
     profile.has_prior_return && {
       id: 'prior',
       title: 'Previous Tax Year FBR Return & Wealth Statement (Form 114 / 116)',
-      why: 'Extracts last year’s Closing Net Assets as this year’s Opening Wealth for zero-difference reconciliation.',
+      why: 'Extracts last year’s Closing Net Assets as this year’s Opening Wealth.',
     },
     profile.has_property_transaction && {
       id: 'deed',
       title: 'Property Sale / Purchase Deed & FBR CPR (Sec 236C / 236K)',
-      why: 'Captures asset acquisition/disposal values, capital gain, and advance property tax already paid.',
+      why: 'Captures asset acquisition/disposal values, capital gain, and advance property tax paid.',
     },
   ].filter(Boolean);
 
   // =========================================================================
-  // VIEW 1: SPLIT-HERO SAAS HOMEPAGE
+  // VIEW 1: FAHM HOMEPAGE
   // =========================================================================
   if (view === 'home') {
     return (
@@ -786,14 +870,14 @@ export default function App() {
         <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
-                <Scale className="w-5 h-5" />
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-lg font-extrabold tracking-tight">Taxly</span>
-                <span className="hidden sm:inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  FBR IRIS 2.0
-                </span>
+              <FahmLogo />
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-lg font-extrabold tracking-tight">fahm</span>
+                  <span className="hidden sm:inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                    Understand your taxes
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -801,11 +885,11 @@ export default function App() {
               <a href="#workflow" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition">
                 How It Works
               </a>
-              <a href="#coverage" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition">
-                Statutory Coverage
+              <a href="#trust" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition">
+                Privacy &amp; Scope
               </a>
               <a href="#pricing" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition">
-                {isPro ? 'Membership' : 'Plans'}
+                Pricing (PKR 200 / 400)
               </a>
             </nav>
 
@@ -815,10 +899,9 @@ export default function App() {
               {isLoggedIn ? (
                 <>
                   <div className="hidden sm:flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900 text-slate-700 dark:text-slate-300">
-                    {isPro && <BadgeCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />}
                     <span className="max-w-[120px] truncate">{userProfile.full_name || userProfile.email}</span>
                     <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-600 text-white">
-                      {userProfile.plan}
+                      {userPlan}
                     </span>
                   </div>
                   <button
@@ -830,7 +913,7 @@ export default function App() {
                   <button
                     onClick={handleLogout}
                     title="Logout"
-                    className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                    className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white transition"
                   >
                     <LogOut className="w-4 h-4" />
                   </button>
@@ -842,7 +925,7 @@ export default function App() {
                       setAuthMode('login');
                       setView('auth');
                     }}
-                    className="text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 px-3 py-2 rounded-xl transition"
+                    className="text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-300 hover:text-emerald-600 px-3 py-2 rounded-xl transition"
                   >
                     Sign In
                   </button>
@@ -861,75 +944,42 @@ export default function App() {
           </div>
         </header>
 
-        {/* SPLIT HERO */}
+        {/* HERO */}
         <section className="relative border-b border-slate-200/80 dark:border-slate-800/80 overflow-hidden">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-16 lg:py-24 grid lg:grid-cols-12 gap-12 items-center">
             <div className="lg:col-span-7 space-y-6">
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/80">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                Income Tax Ordinance 2001 • Finance Act 2026
+                Deterministic Python Tax Engine • Income Tax Ordinance 2001
               </div>
 
-              <h1 className="text-4xl sm:text-5xl lg:text-[54px] font-extrabold tracking-tight leading-[1.1] text-slate-900 dark:text-white">
-                Pakistani Tax Filing,{' '}
-                <span className="text-emerald-600 dark:text-emerald-400">Reconciled to the Rupee.</span>
+              <h1 className="text-4xl sm:text-5xl lg:text-[52px] font-extrabold tracking-tight leading-[1.12] text-slate-900 dark:text-white">
+                Understand your taxes.{' '}
+                <span className="text-emerald-600 dark:text-emerald-400">Prepare your FBR return clearly.</span>
               </h1>
 
               <p className="text-base sm:text-lg text-slate-600 dark:text-slate-400 max-w-xl leading-relaxed">
-                Upload your bank statements, Section 149 salary certificates, telecom &amp; utility WHT slips, and PRC remittances. Taxly extracts every figure into a zero-difference IRIS 2.0 Form 114(1) &amp; Form 116 Wealth Statement.
+                Fahm turns the documents you already hold—salary certificates, bank statements, withholding slips, and last year&apos;s return—into a calculated, pre-filled Form 114(1) &amp; Form 116 Wealth Statement, then walks you through entering it on FBR IRIS yourself.
               </p>
 
               <div className="flex flex-wrap items-center gap-3.5 pt-2">
-                {isLoggedIn ? (
-                  <>
-                    <button
-                      onClick={() => openWorkspace('wizard')}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-7 py-3.5 rounded-xl text-sm flex items-center gap-2 shadow-sm transition"
-                    >
-                      Open Return Studio <ArrowRight className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => openWorkspace('history')}
-                      className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold px-6 py-3.5 rounded-xl text-sm flex items-center gap-2 transition"
-                    >
-                      <History className="w-4 h-4 text-emerald-600" /> Filing History ({recentReturns.length})
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      onClick={() => {
-                        setAuthMode('signup');
-                        setView('auth');
-                      }}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-7 py-3.5 rounded-xl text-sm flex items-center gap-2 shadow-sm transition"
-                    >
-                      Start Filing Free <ArrowRight className="w-4 h-4" />
-                    </button>
-                    <a
-                      href="#pricing"
-                      className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold px-6 py-3.5 rounded-xl text-sm transition"
-                    >
-                      Compare Plans
-                    </a>
-                  </>
-                )}
+                <button
+                  onClick={() => openWorkspace('wizard')}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-7 py-3.5 rounded-xl text-sm flex items-center gap-2 shadow-sm transition"
+                >
+                  {isLoggedIn ? 'Open Return Studio' : 'Start Free Preview'} <ArrowRight className="w-4 h-4" />
+                </button>
+                <a
+                  href="#pricing"
+                  className="bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold px-6 py-3.5 rounded-xl text-sm transition"
+                >
+                  View Plans (PKR 200 / 400)
+                </a>
               </div>
 
-              <div className="grid grid-cols-3 gap-4 pt-6 border-t border-slate-200 dark:border-slate-800 max-w-lg">
-                <div>
-                  <p className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums">Form 114(1)</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Exact IRIS Field Codes</p>
-                </div>
-                <div>
-                  <p className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums">Form 116</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Zero-Diff Reconciliation</p>
-                </div>
-                <div>
-                  <p className="text-xl font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">0.25% / 1%</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Sec 154A IT Exports</p>
-                </div>
-              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
+                <strong>Honest scope:</strong> Fahm prepares and explains your figures—you submit the return on FBR&apos;s IRIS portal. Business income returns are out of scope.
+              </p>
             </div>
 
             <div className="lg:col-span-5">
@@ -938,54 +988,34 @@ export default function App() {
                   <div className="flex items-center gap-2">
                     <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                      IRIS 2.0 Live Reconciliation Preview
+                      How Fahm Separates AI from Arithmetic
                     </span>
                   </div>
-                  <span className="text-[11px] font-mono text-slate-400">TY 2026</span>
+                  <span className="text-[11px] font-mono text-slate-400">IRIS 2.0</span>
                 </div>
 
-                <div className="p-5 space-y-4">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800">
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">Code 920000 • Chargeable</p>
-                      <p className="text-lg font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                        Rs. 142,500
-                      </p>
-                    </div>
-                    <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70">
-                      <p className="text-[11px] text-emerald-800 dark:text-emerald-300">Code 920100 • WHT Paid</p>
-                      <p className="text-lg font-extrabold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5">
-                        Rs. 158,200
-                      </p>
-                    </div>
+                <div className="p-5 space-y-3 text-xs">
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <p className="font-bold text-slate-900 dark:text-white">1. Gemini API — Document Extraction</p>
+                    <p className="text-slate-500 dark:text-slate-400 mt-0.5">
+                      Reads salary certs, bank statements, PRCs, and WHT slips into structured JSON (paid tiers only).
+                    </p>
                   </div>
-
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-200 dark:divide-slate-800 text-xs">
-                    {[
-                      ['1000', 'Annual Salary (Sec 12)', 'Rs. 2,400,000'],
-                      ['640001', 'IT Export Remittances (Sec 154A)', 'Rs. 3,600,000'],
-                      ['920100', 'Mobile & Electricity WHT (Sec 236)', 'Rs. 24,200'],
-                      ['703003', 'Form 116 Unreconciled Diff', 'Rs. 0'],
-                    ].map(([code, label, amt]) => (
-                      <div key={code} className="px-3.5 py-2.5 flex items-center justify-between">
-                        <div className="flex items-center gap-2.5">
-                          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                            {code}
-                          </span>
-                          <span className="text-slate-700 dark:text-slate-300 font-medium">{label}</span>
-                        </div>
-                        <span className="font-bold text-slate-900 dark:text-white tabular-nums">{amt}</span>
-                      </div>
-                    ))}
+                  <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70">
+                    <p className="font-bold text-emerald-950 dark:text-emerald-200">
+                      2. Deterministic Python Engine — Exact Arithmetic
+                    </p>
+                    <p className="text-emerald-900/80 dark:text-emerald-300/80 mt-0.5">
+                      Controlled code applies FBR tax slabs, credits, and Form 116 reconciliation—never an LLM.
+                    </p>
                   </div>
-
-                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex items-center justify-between text-xs">
-                    <span className="font-semibold text-amber-900 dark:text-amber-300 flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5" /> Refundable Credit Identified
-                    </span>
-                    <span className="font-extrabold text-amber-800 dark:text-amber-300 tabular-nums">
-                      Rs. 15,700
-                    </span>
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <p className="font-bold text-slate-900 dark:text-white">
+                      3. Groq RAG Agent + Part-Time Tax Consultants
+                    </p>
+                    <p className="text-slate-500 dark:text-slate-400 mt-0.5">
+                      Retrieves legal tax-saving sections from the Income Tax Ordinance &amp; Finance Act, validated by consultants.
+                    </p>
                   </div>
                 </div>
               </div>
@@ -993,87 +1023,90 @@ export default function App() {
           </div>
         </section>
 
-        {/* WORKFLOW & PRICING */}
-        <section id="workflow" className="max-w-7xl mx-auto px-4 sm:px-6 py-16 space-y-10">
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {[
-              {
-                num: '01',
-                title: 'Select Income & Tax Year',
-                desc: 'Checks whether that tax year is already filed before you begin.',
-              },
-              {
-                num: '02',
-                title: 'Drop Financial PDFs',
-                desc: 'Upload bank statements, Sec 149 certs, mobile/utility WHT certificates, and PRC slips.',
-              },
-              {
-                num: '03',
-                title: 'Verify & Edit Figures',
-                desc: 'Review AI-extracted amounts in non-scrollable PKR fields and adjust any figure.',
-              },
-              {
-                num: '04',
-                title: 'Save Draft or Finalize',
-                desc: 'Save progress as a draft or finalize and lock the return as filed for that tax year.',
-              },
-            ].map((item) => (
-              <div
-                key={item.num}
-                className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3"
-              >
-                <span className="inline-block text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950 px-2.5 py-1 rounded-lg">
-                  STEP {item.num}
-                </span>
-                <h3 className="font-bold text-base text-slate-900 dark:text-white">{item.title}</h3>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-              </div>
-            ))}
+        {/* TRUST & PRIVACY COMMITMENTS (Section 3.2 & 7.1) */}
+        <section id="trust" className="max-w-7xl mx-auto px-4 sm:px-6 py-16 space-y-8">
+          <div className="max-w-2xl space-y-2">
+            <p className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+              Our Three Core Commitments
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-extrabold">Built for clarity, accuracy, and privacy</h2>
+          </div>
+
+          <div className="grid md:grid-cols-3 gap-5">
+            <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <Calculator className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              <h3 className="font-bold text-base">Accuracy Before Automation</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Every rupee on your Form 114(1) and Form 116 is calculated by deterministic Python rules reviewed against the Finance Act—never guessed by a language model.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              <h3 className="font-bold text-base">Privacy by Design</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Free-tier document uploads are never processed, sent to an LLM, or stored. Paid-tier source PDFs are deleted after you confirm your extracted figures.
+              </p>
+            </div>
+
+            <div className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2.5">
+              <HelpCircle className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              <h3 className="font-bold text-base">Honesty About Limits</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Fahm prepares your return and guides you step-by-step on IRIS; you remain in control and submit it yourself. Complex cases can be escalated to our part-time consultants.
+              </p>
+            </div>
           </div>
         </section>
 
+        {/* PRICING: FREE / STANDARD PKR 200 / EXTENDED PKR 400 (Table 6) */}
         <section
           id="pricing"
           className="bg-white dark:bg-slate-900/60 border-t border-slate-200 dark:border-slate-800 py-20 px-4"
         >
-          <div className="max-w-4xl mx-auto space-y-10">
+          <div className="max-w-6xl mx-auto space-y-10">
             <div className="text-center space-y-2">
               <p className="text-xs font-bold uppercase tracking-widest text-emerald-600 dark:text-emerald-400">
-                {isPro ? 'Your Active Membership' : 'Transparent Pricing'}
+                Simple Annual Pricing
               </p>
-              <h2 className="text-2xl sm:text-3xl font-extrabold">
-                {isPro ? 'You Have Full Taxly Pro Access' : 'Simple Annual Plans'}
-              </h2>
+              <h2 className="text-2xl sm:text-3xl font-extrabold">Affordable for Every Individual Taxpayer</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xl mx-auto">
+                Compared to PKR 1,499–3,900+ charged by traditional filing platforms. Includes 1 return, wealth statement, 1 revision, and personalised tax-saving suggestions.
+              </p>
             </div>
 
-            <div className="grid md:grid-cols-2 gap-6">
-              <div className="p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col justify-between space-y-6">
+            <div className="grid md:grid-cols-3 gap-6">
+              {/* FREE TIER */}
+              <div className="p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex flex-col justify-between space-y-6">
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-lg font-bold">Taxly Free</h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Document extraction &amp; tax liability summary
-                      </p>
-                    </div>
-                    {isLoggedIn && !isPro && (
-                      <span className="text-[11px] font-bold bg-slate-200 dark:bg-slate-800 px-2.5 py-1 rounded-full">
-                        CURRENT PLAN
+                    <h3 className="text-lg font-bold">Free</h3>
+                    {isLoggedIn && userPlan === 'free' && (
+                      <span className="text-[10px] font-bold bg-slate-200 dark:bg-slate-800 px-2.5 py-1 rounded-full">
+                        CURRENT
                       </span>
                     )}
                   </div>
                   <p className="text-3xl font-extrabold tabular-nums">
-                    Rs. 0 <span className="text-xs font-normal text-slate-500">/ year</span>
+                    PKR 0 <span className="text-xs font-normal text-slate-500">/ year</span>
                   </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Anyone exploring Fahm</p>
                   <ul className="space-y-2.5 text-xs text-slate-700 dark:text-slate-300 pt-2">
-                    <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-emerald-600" /> AI PDF Extraction &amp; Bank Expense Categorization
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>Upload documents &amp; see simulated preview (illustrative only; no AI call or storage)</span>
                     </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-emerald-600" /> Save Draft &amp; Finalize Return Filing Status
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>1 generic legal tax-saving tip</span>
                     </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-emerald-600" /> 1 Generic Legal Tax-Saving Tip
+                    <li className="flex items-start gap-2 text-slate-400">
+                      <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>Return &amp; wealth statement preparation locked</span>
+                    </li>
+                    <li className="flex items-start gap-2 text-slate-400">
+                      <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>IRIS filing guide locked</span>
                     </li>
                   </ul>
                 </div>
@@ -1081,52 +1114,102 @@ export default function App() {
                   onClick={() => openWorkspace('wizard')}
                   className="w-full bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 font-semibold py-3 rounded-xl text-sm transition"
                 >
-                  {isLoggedIn ? 'Open Return Studio' : 'Create Free Account'}
+                  {isLoggedIn ? 'Open Free Preview' : 'Start Free'}
                 </button>
               </div>
 
-              <div className="p-8 rounded-2xl border-2 border-emerald-600 bg-slate-900 dark:bg-slate-950 text-white flex flex-col justify-between space-y-6 shadow-xl">
+              {/* STANDARD TIER — PKR 200 */}
+              <div className="p-7 rounded-2xl border-2 border-emerald-600 bg-white dark:bg-slate-900 flex flex-col justify-between space-y-6 shadow-lg">
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-lg font-bold">Taxly Pro</h3>
-                      <p className="text-xs text-emerald-300">Complete end-to-end filing assistant</p>
-                    </div>
-                    <span className="text-[11px] font-bold bg-amber-400 text-slate-950 px-2.5 py-1 rounded-full">
-                      {isPro ? 'ACTIVE PLAN' : 'MOST POPULAR'}
+                    <h3 className="text-lg font-bold">Standard</h3>
+                    <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 px-2.5 py-1 rounded-full">
+                      {userPlan === 'standard' ? 'ACTIVE' : 'MOST COMMON'}
                     </span>
                   </div>
                   <p className="text-3xl font-extrabold tabular-nums">
-                    Rs. 299 <span className="text-xs font-normal text-emerald-300">/ tax year</span>
+                    PKR 200 <span className="text-xs font-normal text-slate-500">/ year</span>
                   </p>
-                  <ul className="space-y-2.5 text-xs text-emerald-100 pt-2">
-                    <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-amber-400" /> Sample Filled IRIS 2.0 Form 114(1) &amp; Form 116
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Salaried individuals or freelancers with a single income source
+                  </p>
+                  <ul className="space-y-2.5 text-xs text-slate-700 dark:text-slate-300 pt-2">
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>Real Gemini API document extraction &amp; structuring</span>
                     </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-amber-400" /> Persistent Saved Personalized Legal Tax-Saving Vault
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>1 pre-filled Form 114(1) return &amp; Form 116 wealth statement</span>
                     </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-amber-400" /> Full 8-Step IRIS Walkthrough &amp; Printable PDF
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>1 revision/amendment if new documents are supplied</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <span>Step-by-step IRIS guide &amp; personalised tax-saving tips</span>
                     </li>
                   </ul>
                 </div>
-                {isPro ? (
-                  <button
-                    onClick={() => openWorkspace('wizard')}
-                    className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition"
-                  >
-                    <BadgeCheck className="w-4 h-4" /> Open Pro Studio
-                  </button>
-                ) : (
-                  <button
-                    onClick={handleUpgradeToPro}
-                    disabled={upgrading}
-                    className="w-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold py-3 rounded-xl text-sm transition"
-                  >
-                    {upgrading ? 'Activating Pro...' : 'Upgrade to Taxly Pro'}
-                  </button>
-                )}
+                <button
+                  onClick={() => handleSubscribeTier('standard')}
+                  disabled={upgradingTier === 'standard' || userPlan === 'standard' || userPlan === 'extended'}
+                  className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold py-3 rounded-xl text-sm transition"
+                >
+                  {userPlan === 'standard'
+                    ? 'Current Plan'
+                    : upgradingTier === 'standard'
+                    ? 'Activating...'
+                    : 'Choose Standard (PKR 200)'}
+                </button>
+              </div>
+
+              {/* EXTENDED TIER — PKR 400 */}
+              <div className="p-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 dark:bg-slate-950 text-white flex flex-col justify-between space-y-6 shadow-xl">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-lg font-bold">Extended</h3>
+                    <span className="text-[10px] font-bold bg-emerald-500 text-slate-950 px-2.5 py-1 rounded-full">
+                      {userPlan === 'extended' ? 'ACTIVE' : 'MULTI-SOURCE'}
+                    </span>
+                  </div>
+                  <p className="text-3xl font-extrabold tabular-nums">
+                    PKR 400 <span className="text-xs font-normal text-slate-400">/ year</span>
+                  </p>
+                  <p className="text-xs text-slate-300">
+                    Rental income, agricultural income (federal aspects), or any combination of income sources
+                  </p>
+                  <ul className="space-y-2.5 text-xs text-slate-200 pt-2">
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>Everything in Standard + multi-source income reconciliation</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>Rental property (Sec 15 / 15A) &amp; federal agricultural inflows (Sec 41)</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>1 revision/amendment + consultant exception escalation</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>Personalised RAG tax-saving suggestions through the year</span>
+                    </li>
+                  </ul>
+                </div>
+                <button
+                  onClick={() => handleSubscribeTier('extended')}
+                  disabled={upgradingTier === 'extended' || userPlan === 'extended'}
+                  className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-bold py-3 rounded-xl text-sm transition"
+                >
+                  {userPlan === 'extended'
+                    ? 'Current Plan'
+                    : upgradingTier === 'extended'
+                    ? 'Activating...'
+                    : 'Choose Extended (PKR 400)'}
+                </button>
               </div>
             </div>
           </div>
@@ -1148,14 +1231,12 @@ export default function App() {
         <div className="max-w-md w-full bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-8 space-y-6">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <div className="bg-emerald-600 text-white p-2.5 rounded-xl">
-                <Scale className="w-5 h-5" />
-              </div>
+              <FahmLogo />
               <div>
                 <h1 className="text-xl font-extrabold">
-                  {authMode === 'login' ? 'Welcome back' : 'Create your account'}
+                  {authMode === 'login' ? 'Sign in to fahm' : 'Create your fahm account'}
                 </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Taxly FBR Individual Workspace</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Understand your taxes</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -1227,18 +1308,14 @@ export default function App() {
               className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold py-3 rounded-xl flex items-center justify-center gap-2 shadow-sm transition"
             >
               <Lock className="w-4 h-4" />
-              {authLoading
-                ? 'Please wait...'
-                : authMode === 'login'
-                ? 'Sign In'
-                : 'Create Free Account'}
+              {authLoading ? 'Please wait...' : authMode === 'login' ? 'Sign In' : 'Create Free Account'}
             </button>
           </form>
 
           <div className="text-center text-xs text-slate-600 dark:text-slate-400 pt-3 border-t border-slate-100 dark:border-slate-800">
             {authMode === 'login' ? (
               <>
-                New to Taxly?{' '}
+                New to fahm?{' '}
                 <button
                   onClick={() => {
                     setAuthMode('signup');
@@ -1270,17 +1347,16 @@ export default function App() {
   }
 
   // =========================================================================
-  // VIEW 3: APP-SHELL WORKSPACE (SIDEBAR + STUDIO CANVAS)
+  // VIEW 3: APP-SHELL WORKSPACE
   // =========================================================================
-  const kpiSummary =
-    result?.plan === 'pro'
-      ? {
-          chargeable: result.tax_calculation.iris_form_114.code_920000_total_tax_chargeable,
-          deducted: result.tax_calculation.iris_form_114.code_920100_total_tax_deducted_wht,
-          payable: result.tax_calculation.iris_form_114.code_9203_admitted_tax_payable,
-          refundable: result.tax_calculation.iris_form_114.code_9210_refundable_tax,
-        }
-      : result?.tax_calculation?.summary;
+  const kpiSummary = result?.tax_calculation?.iris_form_114
+    ? {
+        chargeable: result.tax_calculation.iris_form_114.code_920000_total_tax_chargeable,
+        deducted: result.tax_calculation.iris_form_114.code_920100_total_tax_deducted_wht,
+        payable: result.tax_calculation.iris_form_114.code_9203_admitted_tax_payable,
+        refundable: result.tax_calculation.iris_form_114.code_9210_refundable_tax,
+      }
+    : result?.tax_calculation?.summary;
 
   return (
     <div
@@ -1288,31 +1364,29 @@ export default function App() {
         theme === 'dark' ? 'dark' : ''
       } min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors`}
     >
-      {/* PERSISTENT LEFT SIDEBAR RAIL (DESKTOP) */}
+      {/* LEFT SIDEBAR RAIL */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 no-print z-20">
         <div className="h-16 px-5 flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
-          <button onClick={() => setView('home')} className="flex items-center gap-2.5 text-left group">
-            <div className="w-8 h-8 rounded-xl bg-emerald-600 group-hover:bg-emerald-500 text-white flex items-center justify-center transition">
-              <Scale className="w-4 h-4" />
-            </div>
+          <button onClick={() => setView('home')} className="flex items-center gap-2.5 text-left">
+            <FahmLogo size="sm" />
             <div>
-              <span className="text-base font-extrabold tracking-tight block leading-none">Taxly</span>
-              <span className="text-[10px] text-slate-400 font-medium">IRIS 2.0 Studio</span>
+              <span className="text-base font-extrabold tracking-tight block leading-none">fahm</span>
+              <span className="text-[10px] text-slate-400 font-medium">Understand your taxes</span>
             </div>
           </button>
           <span
             className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md ${
-              isPro
-                ? 'bg-amber-400 text-slate-950'
+              isPaid
+                ? 'bg-emerald-600 text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
             }`}
           >
-            {userProfile.plan}
+            {userPlan}
           </span>
         </div>
 
         <div className="flex-1 px-3 py-5 space-y-1.5 overflow-y-auto">
-          {userProfile.role === 'admin' ? (
+          {isAdmin ? (
             <div className="px-3 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2.5">
               <Server className="w-4 h-4" /> Admin Statutory Portal
             </div>
@@ -1330,7 +1404,7 @@ export default function App() {
                 }`}
               >
                 <span className="flex items-center gap-2.5">
-                  <Calculator className="w-4 h-4" /> Return Filing Studio
+                  <Calculator className="w-4 h-4" /> Return Preparation
                 </span>
                 <span className="text-[10px] opacity-80">Step {step}/4</span>
               </button>
@@ -1369,45 +1443,51 @@ export default function App() {
             </>
           )}
 
-          {/* Active Filing Context Summary Card */}
-          {userProfile.role === 'taxpayer' && (
-            <div className="pt-6">
+          {/* Active Session Context Card */}
+          {!isAdmin && (
+            <div className="pt-6 space-y-3">
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Active Session Context
+                  Active Return Context
                 </p>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Tax Year</span>
                   <span className="font-bold">{profile.tax_year}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Year Status</span>
-                  {filedReturnForSelectedYear ? (
-                    <span className="font-bold text-amber-600 dark:text-amber-400">
-                      {isRevisedReturn ? 'Revised (Sec 114(6))' : 'Already Filed'}
-                    </span>
-                  ) : (
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400">Open for Filing</span>
-                  )}
+                  <span className="text-slate-500">Required Tier</span>
+                  <span className="font-bold capitalize">
+                    {neededTier} ({neededTier === 'extended' ? 'PKR 400' : 'PKR 200'})
+                  </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Attached PDFs</span>
-                  <span className="font-bold tabular-nums">{statementFiles.length}</span>
+                  <span className="text-slate-500">Revisions Left</span>
+                  <span className="font-bold tabular-nums">{hasRevisionRemaining ? '1 of 1' : '0 of 1'}</span>
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setConsultantModalOpen(true)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-emerald-500 flex items-center justify-center gap-1.5 transition"
+              >
+                <MessageSquareWarning className="w-3.5 h-3.5 text-emerald-600" /> Ask / Escalate to Consultant
+              </button>
             </div>
           )}
         </div>
 
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-          {userProfile.role === 'taxpayer' && !isPro && (
+          {!isAdmin && userPlan === 'free' && (
             <button
-              onClick={handleUpgradeToPro}
-              disabled={upgrading}
-              className="w-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition"
+              onClick={() => handleSubscribeTier(neededTier)}
+              disabled={Boolean(upgradingTier)}
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-sm transition"
             >
               <Crown className="w-3.5 h-3.5" />
-              {upgrading ? 'Upgrading...' : 'Upgrade to Pro'}
+              {upgradingTier
+                ? 'Activating...'
+                : `Unlock ${neededTier === 'extended' ? 'Extended (PKR 400)' : 'Standard (PKR 200)'}`}
             </button>
           )}
 
@@ -1419,7 +1499,7 @@ export default function App() {
             <button
               onClick={handleLogout}
               title="Logout"
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-600 dark:hover:text-red-400 transition"
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-800 text-slate-500 hover:text-red-600 transition"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -1427,59 +1507,33 @@ export default function App() {
         </div>
       </aside>
 
-      {/* MAIN CONTENT SHELL */}
+      {/* MAIN CONTENT */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
         <header className="sticky top-0 z-10 h-16 bg-white/85 dark:bg-slate-900/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-8 flex items-center justify-between gap-3 no-print">
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => setView('home')}
-              className="lg:hidden p-2 rounded-xl bg-emerald-600 text-white"
-              title="Homepage"
-            >
-              <Scale className="w-4 h-4" />
+            <button onClick={() => setView('home')} className="lg:hidden" title="Homepage">
+              <FahmLogo size="sm" />
             </button>
             <div>
               <h1 className="text-sm sm:text-base font-extrabold">
-                {userProfile.role === 'admin'
+                {isAdmin
                   ? 'Statutory & RAG Configuration'
                   : workspaceSection === 'wizard'
-                  ? 'FBR Return Filing Studio'
+                  ? 'FBR Return Preparation Studio'
                   : workspaceSection === 'tips_vault'
-                  ? 'Legal Tax-Saving Vault'
+                  ? 'Legal Tax-Saving Suggestions'
                   : 'Filing History & Saved Returns'}
               </h1>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">
+                Fahm prepares &amp; explains your return — you submit on FBR IRIS.
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {userProfile.role === 'taxpayer' && (
-              <div className="flex lg:hidden bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs">
-                <button
-                  onClick={() => setWorkspaceSection('wizard')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold ${
-                    workspaceSection === 'wizard'
-                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  Studio
-                </button>
-                <button
-                  onClick={() => setWorkspaceSection('history')}
-                  className={`px-2.5 py-1 rounded-lg font-semibold ${
-                    workspaceSection === 'history'
-                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-500'
-                  }`}
-                >
-                  History ({recentReturns.length})
-                </button>
-              </div>
-            )}
-
             <button
               onClick={() => setView('home')}
-              className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 transition"
+              className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-emerald-600 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 transition"
             >
               Homepage <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
@@ -1496,86 +1550,95 @@ export default function App() {
           </div>
         </header>
 
+        {/* CONSULTANT ESCALATION MODAL */}
+        {consultantModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 no-print">
+            <div className="max-w-md w-full bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-extrabold">Escalate to Fahm Tax Consultant</h3>
+                <button
+                  onClick={() => setConsultantModalOpen(false)}
+                  className="p-1 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                Found an extraction discrepancy or need help with an unusual income source? Part-time tax consultants review flagged cases and refine our rules.
+              </p>
+              {consultantMsg ? (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 text-xs font-semibold">
+                  {consultantMsg}
+                </div>
+              ) : (
+                <form onSubmit={handleConsultantEscalation} className="space-y-3">
+                  <textarea
+                    rows={4}
+                    required
+                    placeholder="Describe the document, figure, or tax question..."
+                    value={consultantNotes}
+                    onChange={(e) => setConsultantNotes(e.target.value)}
+                    className="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 rounded-xl p-3 text-xs focus:outline-none focus:border-emerald-600"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConsultantModalOpen(false)}
+                      className="text-xs font-semibold px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="text-xs font-bold px-4 py-2 rounded-xl bg-emerald-600 text-white"
+                    >
+                      Send to Consultant
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* WORKSPACE BODY */}
-        {userProfile.role === 'admin' ? (
+        {isAdmin ? (
           <main className="max-w-4xl w-full mx-auto px-4 sm:px-8 py-8 space-y-6">
             <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-lg font-bold">Backend AI &amp; Statutory Configuration</h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    API credentials are secured in server .env and hidden from end users.
+                    Gemini handles document extraction; deterministic Python calculates tax; Groq RAG proposes statutory savings.
                   </p>
                 </div>
-                <span className="text-xs font-semibold bg-emerald-100 dark:bg-emerald-950 text-emerald-900 dark:text-emerald-300 px-3 py-1 rounded-full flex items-center gap-1.5">
-                  <Server className="w-3.5 h-3.5" /> {adminData?.llm_engine || 'Loading...'}
+                <span className="text-xs font-semibold bg-emerald-100 dark:bg-emerald-950 text-emerald-900 dark:text-emerald-300 px-3 py-1 rounded-full">
+                  {adminData?.llm_engine || 'Active'}
                 </span>
               </div>
-
-              <div className="grid sm:grid-cols-2 gap-4 pt-2">
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                  <p className="text-xs font-semibold text-slate-500">Groq Backend Key (.env)</p>
-                  <p className="text-sm font-bold mt-1">
-                    {adminData?.groq_configured ? 'Configured & Active' : 'Not Set'}
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
-                  <p className="text-xs font-semibold text-slate-500">Gemini Backend Key (.env)</p>
-                  <p className="text-sm font-bold mt-1">
-                    {adminData?.gemini_configured ? 'Configured & Active' : 'Not Set'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <div>
-                  <h3 className="text-base font-bold flex items-center gap-2">
-                    <BookOpen className="w-5 h-5 text-emerald-600" /> Indexed FBR Laws &amp; Annual Finance Bills
+                  <h3 className="text-sm font-bold flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-emerald-600" /> Indexed Income Tax Ordinance &amp; Finance Acts
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Manage Income Tax Ordinance 2001 &amp; yearly Finance Acts used for RAG grounding.
-                  </p>
+                  <p className="text-xs text-slate-500">Updated every June budget cycle.</p>
                 </div>
                 <label className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl cursor-pointer">
                   + Upload Finance Bill PDF
                   <input type="file" accept=".pdf" onChange={handleAdminLawUpload} className="hidden" />
                 </label>
               </div>
-
-              {lawUploadMsg && (
-                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
-                  {lawUploadMsg}
-                </p>
-              )}
-
-              <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
-                {(adminData?.indexed_laws || []).length === 0 ? (
-                  <p className="p-4 text-xs text-slate-500">
-                    Using built-in core Ordinance sections. Place PDFs in backend/laws/ or upload above.
-                  </p>
-                ) : (
-                  adminData.indexed_laws.map((law, idx) => (
-                    <div key={idx} className="p-3.5 flex items-center justify-between text-sm">
-                      <span className="font-medium">{law.name}</span>
-                      <span className="text-xs bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-md">
-                        {law.chunks} pages indexed
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
+              {lawUploadMsg && <p className="text-xs font-semibold text-emerald-700">{lawUploadMsg}</p>}
             </div>
           </main>
         ) : workspaceSection === 'history' ? (
-          /* SAVED DRAFTS & FINALIZED RETURNS HISTORY VIEW */
+          /* FILING HISTORY */
           <main className="max-w-5xl w-full mx-auto px-4 sm:px-8 py-8 space-y-6">
             <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="text-xl font-extrabold">Filing History &amp; Saved Returns</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  View finalized returns, resume saved drafts, or check which tax years are already filed.
+                  Each paid subscription covers 1 return, wealth statement, and 1 revision/amendment per tax year.
                 </p>
               </div>
               <button
@@ -1587,7 +1650,7 @@ export default function App() {
                 }}
                 className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5"
               >
-                <Plus className="w-4 h-4" /> Start New Tax Year
+                <Plus className="w-4 h-4" /> Prepare Return
               </button>
             </div>
 
@@ -1595,22 +1658,19 @@ export default function App() {
               <div className="bg-white dark:bg-slate-900 p-12 rounded-2xl border border-slate-200 dark:border-slate-800 text-center space-y-3">
                 <FolderOpen className="w-10 h-10 text-slate-400 mx-auto" />
                 <p className="text-sm font-bold">No saved or finalized returns yet</p>
-                <p className="text-xs text-slate-500">
-                  Complete the 4-step Return Filing Studio, then click <strong>Save Return (Draft)</strong> or{' '}
-                  <strong>Finalize &amp; Mark as Filed</strong>.
-                </p>
               </div>
             ) : (
               <div className="grid sm:grid-cols-2 gap-4">
                 {recentReturns.map((ret, idx) => {
                   const isFiled = ret.status === 'filed';
+                  const yearRevisions = recentReturns.filter(
+                    (r) => r.tax_year === ret.tax_year && r.status === 'filed' && r.is_revised
+                  ).length;
                   return (
                     <div
                       key={ret.id || idx}
                       className={`bg-white dark:bg-slate-900 p-5 rounded-2xl border space-y-4 ${
-                        isFiled
-                          ? 'border-emerald-300 dark:border-emerald-800'
-                          : 'border-slate-200 dark:border-slate-800'
+                        isFiled ? 'border-emerald-300 dark:border-emerald-800' : 'border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
@@ -1618,18 +1678,18 @@ export default function App() {
                           <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">
                             {ret.tax_year}
                           </span>
-                          {isFiled ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
-                              <BadgeCheck className="w-3.5 h-3.5" /> FILED &amp; LOCKED
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300">
-                              <Save className="w-3.5 h-3.5" /> SAVED DRAFT
-                            </span>
-                          )}
+                          <span
+                            className={`text-[11px] font-bold px-2.5 py-1 rounded-lg ${
+                              isFiled
+                                ? 'bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300'
+                                : 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            {isFiled ? 'FINALIZED' : 'DRAFT'}
+                          </span>
                           {ret.is_revised && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-purple-100 dark:bg-purple-950 text-purple-800 dark:text-purple-300">
-                              REVISED
+                              REVISION (1/1 USED)
                             </span>
                           )}
                         </div>
@@ -1638,7 +1698,7 @@ export default function App() {
                         </span>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3 pt-1">
+                      <div className="grid grid-cols-2 gap-3">
                         <div>
                           <p className="text-[11px] text-slate-500">Tax Chargeable</p>
                           <p className="text-base font-extrabold tabular-nums">
@@ -1647,7 +1707,7 @@ export default function App() {
                         </div>
                         <div>
                           <p className="text-[11px] text-slate-500">Admitted Payable</p>
-                          <p className="text-base font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                          <p className="text-base font-extrabold text-emerald-600 tabular-nums">
                             {formatPKR(ret.admitted_tax_payable)}
                           </p>
                         </div>
@@ -1659,10 +1719,10 @@ export default function App() {
                           className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline flex items-center gap-1.5"
                         >
                           <Eye className="w-3.5 h-3.5" />
-                          {isFiled ? 'Open Filed Return' : 'Resume Saved Draft'}
+                          {isFiled ? 'View Prepared Return' : 'Resume Draft'}
                         </button>
 
-                        {isFiled && (
+                        {isFiled && yearRevisions < 1 && (
                           <button
                             onClick={() => {
                               setProfile((prev) => ({ ...prev, tax_year: ret.tax_year }));
@@ -1672,7 +1732,7 @@ export default function App() {
                             }}
                             className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white flex items-center gap-1"
                           >
-                            <RotateCcw className="w-3.5 h-3.5" /> File Revised (Sec 114(6))
+                            <RotateCcw className="w-3.5 h-3.5" /> Use 1 Included Revision
                           </button>
                         )}
                       </div>
@@ -1683,53 +1743,41 @@ export default function App() {
             )}
           </main>
         ) : workspaceSection === 'tips_vault' ? (
-          /* LEGAL TAX-SAVING TIPS VAULT */
+          /* LEGAL TAX TIPS VAULT */
           <main className="max-w-5xl w-full mx-auto px-4 sm:px-8 py-8 space-y-6">
             <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="text-xl font-extrabold">
-                    {isPro ? 'Your Saved Legal Tax-Saving Vault' : 'Legal Tax-Saving Strategies'}
-                  </h2>
-                  {isPro && (
-                    <span className="text-[11px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-900 dark:text-emerald-300 px-2.5 py-0.5 rounded-full">
-                      {savedTipsBundle.is_personalized
-                        ? `Saved from ${savedTipsBundle.source_tax_year || 'Your Return'}`
-                        : 'Pro Statutory Vault'}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-2xl">
-                  {isPro
-                    ? 'Your personalized legal tax-saving recommendations remain saved in memory so you can reference them anytime without refiling.'
-                    : 'Free accounts include 1 full statutory tax-saving tip. Upgrade to Taxly Pro to unlock personalized tips and keep them saved in memory.'}
+              <div>
+                <h2 className="text-xl font-extrabold">
+                  {isPaid ? 'Personalised Legal Tax-Saving Suggestions' : 'Free Tier Tax-Saving Tip'}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isPaid
+                    ? 'Grounded in the Income Tax Ordinance 2001 & Finance Act via Groq RAG.'
+                    : 'Free users receive 1 generic statutory tip. Subscribe to Standard (PKR 200/yr) or Extended (PKR 400/yr) for personalised suggestions through the year.'}
                 </p>
               </div>
-
               <button
                 onClick={() => setWorkspaceSection('wizard')}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5"
+                className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl"
               >
-                <Calculator className="w-4 h-4" /> Open Return Studio
+                Open Return Studio
               </button>
             </div>
 
             <div className="space-y-4">
-              {(savedTipsBundle.tips || [FALLBACK_GENERIC_TIP]).map((tip, idx) => (
+              {(savedTipsBundle.tips || [GENERIC_FREE_TIP]).map((tip, idx) => (
                 <div
                   key={tip.id || idx}
-                  className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-600 flex flex-wrap items-start justify-between gap-4 transition"
+                  className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-start justify-between gap-4"
                 >
                   <div className="max-w-2xl space-y-1.5">
                     <span className="inline-block text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-md">
                       {tip.section}
                     </span>
                     <h4 className="font-bold text-base">{tip.title}</h4>
-                    <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {tip.explanation}
-                    </p>
+                    <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{tip.explanation}</p>
                   </div>
-                  <div className="bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 px-4 py-3 rounded-xl text-right shrink-0">
+                  <div className="bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 px-4 py-3 rounded-xl text-right">
                     <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
                       Estimated Legal Saving
                     </p>
@@ -1742,15 +1790,15 @@ export default function App() {
             </div>
           </main>
         ) : (
-          /* 4-STEP RETURN FILING STUDIO */
+          /* 4-STEP RETURN PREPARATION STUDIO */
           <main className="max-w-5xl w-full mx-auto px-4 sm:px-8 py-8 space-y-6">
             {/* Step Progress Rail */}
             <div className="bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-4 gap-2 no-print">
               {[
                 { num: 1, label: 'Income Profile' },
-                { num: 2, label: 'Upload PDFs' },
+                { num: 2, label: 'Documents' },
                 { num: 3, label: 'Verify Figures' },
-                { num: 4, label: 'IRIS 2.0 Return' },
+                { num: 4, label: 'Pre-Filled IRIS' },
               ].map((item) => {
                 const isActive = step === item.num;
                 const isDone = step > item.num;
@@ -1783,25 +1831,25 @@ export default function App() {
               })}
             </div>
 
-            {/* STEP 1: INCOME SOURCES & DUPLICATE TAX YEAR CHECK */}
+            {/* STEP 1: INCOME PROFILE & TIER MATCHING */}
             {step === 1 && (
               <div className="bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-7">
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
                   <div>
-                    <h2 className="text-xl font-extrabold">Configure Your Tax Year Profile</h2>
+                    <h2 className="text-xl font-extrabold">Configure Your Individual Tax Profile</h2>
                     <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                      Select all applicable income heads and wealth events to generate your document checklist.
+                      Select your income sources (individual returns only; business income is out of scope).
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <select
                       value={profile.tax_year}
                       onChange={(e) => updateField('tax_year', e.target.value)}
-                      className="border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs font-semibold bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 focus:outline-none focus:border-emerald-600"
+                      className="border border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2 text-xs font-semibold bg-slate-50 dark:bg-slate-950"
                     >
-                      <option value="TY2025">Tax Year 2025 (Finance Act 2024)</option>
-                      <option value="TY2026">Tax Year 2026 (Finance Act 2025)</option>
-                      <option value="TY2027">Tax Year 2027 (Finance Act 2026)</option>
+                      <option value="TY2026">Tax Year 2026 (1 Jul 2025 – 30 Jun 2026)</option>
+                      <option value="TY2027">Tax Year 2027 (1 Jul 2026 – 30 Jun 2027)</option>
+                      <option value="TY2028">Tax Year 2028 (1 Jul 2027 – 30 Jun 2028)</option>
                     </select>
                     <label className="flex items-center gap-2 text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/70 text-emerald-900 dark:text-emerald-300 px-3.5 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 cursor-pointer">
                       <input
@@ -1815,28 +1863,19 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* ALREADY-FILED TAX YEAR CHECK BANNER */}
+                {/* ALREADY-FILED & 1-REVISION CHECK */}
                 {filedReturnForSelectedYear && (
                   <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-700 flex flex-wrap items-center justify-between gap-4">
                     <div className="flex items-start gap-3 max-w-xl">
-                      <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                       <div className="space-y-1">
                         <p className="text-sm font-bold text-amber-950 dark:text-amber-200">
-                          {profile.tax_year} Return Has Already Been Finalized &amp; Filed
+                          {profile.tax_year} Return Already Finalized
                         </p>
-                        <p className="text-xs text-amber-900/80 dark:text-amber-300/80 leading-relaxed">
-                          Filed on{' '}
-                          <strong>
-                            {new Date(
-                              filedReturnForSelectedYear.filed_at || filedReturnForSelectedYear.created_at
-                            ).toLocaleDateString()}
-                          </strong>{' '}
-                          (Admitted Payable:{' '}
-                          <strong className="tabular-nums">
-                            {formatPKR(filedReturnForSelectedYear.admitted_tax_payable)}
-                          </strong>
-                          ). To prevent duplicate filing, finalizing {profile.tax_year} is locked unless you file a{' '}
-                          <strong>Revised Return under Section 114(6)</strong>.
+                        <p className="text-xs text-amber-900/80 dark:text-amber-300/80">
+                          {hasRevisionRemaining
+                            ? 'Your subscription includes 1 revision/amendment if new documents are supplied.'
+                            : 'You have already used your 1 included revision for this tax year. Escalate to a consultant for further changes.'}
                         </p>
                       </div>
                     </div>
@@ -1845,56 +1884,86 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => handleLoadHistoryReturn(filedReturnForSelectedYear)}
-                        className="text-xs font-semibold bg-white dark:bg-slate-900 text-slate-900 dark:text-white border border-amber-300 dark:border-amber-700 px-3.5 py-2 rounded-xl flex items-center gap-1.5"
+                        className="text-xs font-semibold bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 px-3.5 py-2 rounded-xl flex items-center gap-1.5"
                       >
-                        <Eye className="w-3.5 h-3.5" /> View Filed Return
+                        <Eye className="w-3.5 h-3.5" /> View Return
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => setIsRevisedReturn((prev) => !prev)}
-                        className={`text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition ${
-                          isRevisedReturn
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
-                        }`}
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        {isRevisedReturn ? 'Revised Return Enabled' : 'File Revised Return (Sec 114(6))'}
-                      </button>
+                      {hasRevisionRemaining ? (
+                        <button
+                          type="button"
+                          onClick={() => setIsRevisedReturn((prev) => !prev)}
+                          className={`text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5 ${
+                            isRevisedReturn
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                          }`}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          {isRevisedReturn ? 'Revision Mode Active (1/1)' : 'Use 1 Included Revision'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConsultantModalOpen(true)}
+                          className="text-xs font-bold px-3.5 py-2 rounded-xl bg-slate-900 text-white"
+                        >
+                          Contact Consultant
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
 
+                {/* TIER INDICATOR BANNER */}
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <span className="text-slate-500">Applicable Fahm Tier for Selected Sources: </span>
+                    <strong className="text-emerald-700 dark:text-emerald-400">
+                      {neededTier === 'extended'
+                        ? 'Extended Tier — PKR 400 / year (Rental, Agricultural, or Combined Income)'
+                        : 'Standard Tier — PKR 200 / year (Salaried or Single-Source Freelancer)'}
+                    </strong>
+                  </div>
+                  {needsUpgradeToExtended && (
+                    <button
+                      onClick={() => handleSubscribeTier('extended')}
+                      className="bg-emerald-600 text-white font-bold px-3.5 py-1.5 rounded-lg"
+                    >
+                      Upgrade to Extended (PKR 400)
+                    </button>
+                  )}
+                </div>
+
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    1. Income Streams Earned During the Tax Year
+                    1. Individual Income Streams
                   </h3>
                   <div className="grid sm:grid-cols-2 gap-4">
                     {[
                       {
                         key: 'has_salary',
                         icon: Briefcase,
-                        title: 'Salaried Employment',
-                        desc: 'Monthly salary from a company, government, or organization (Sec 12).',
+                        title: 'Salaried Employment (Standard — PKR 200)',
+                        desc: 'Monthly salary from an employer (Section 12).',
                       },
                       {
                         key: 'has_freelance',
                         icon: Sparkles,
-                        title: 'Freelancing / IT & Software Exports',
-                        desc: 'Foreign remittances (Upwork, Fiverr, direct clients) or local freelance work (Sec 154A).',
+                        title: 'Freelancing / IT Exports (Standard — PKR 200)',
+                        desc: 'Foreign IT remittances (Sec 154A) or local freelance income.',
                       },
                       {
                         key: 'has_rental',
                         icon: Home,
-                        title: 'Rental Income from Property',
-                        desc: 'Rent received from a house, apartment, shop, or commercial plot (Sec 15).',
+                        title: 'Rental Income from Property (Extended — PKR 400)',
+                        desc: 'Rent from residential or commercial property (Section 15).',
                       },
                       {
                         key: 'has_agri',
                         icon: Sprout,
-                        title: 'Agricultural Income',
-                        desc: 'Farming/crop income exempt from federal tax but required for Wealth reconciliation (Sec 41).',
+                        title: 'Agricultural Income (Extended — PKR 400)',
+                        desc: 'Federal return aspects only (Sec 41); provincial agri tax is out of scope.',
                       },
                     ].map((src) => {
                       const Icon = src.icon;
@@ -1905,7 +1974,7 @@ export default function App() {
                           className={`p-4 rounded-xl border-2 cursor-pointer transition-all flex items-start gap-3.5 ${
                             active
                               ? 'border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/25'
-                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 hover:border-slate-300 dark:hover:border-slate-700'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40'
                           }`}
                         >
                           <input
@@ -1923,9 +1992,7 @@ export default function App() {
                               />
                               <p className="font-bold text-sm">{src.title}</p>
                             </div>
-                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                              {src.desc}
-                            </p>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{src.desc}</p>
                           </div>
                         </label>
                       );
@@ -1942,22 +2009,21 @@ export default function App() {
                       className="accent-emerald-600"
                     />
                     <span>
-                      I am registered with <strong>PSEB</strong> (Pakistan Software Export Board) — qualifies for{' '}
-                      <strong>0.25%</strong> export tax instead of 1.0%.
+                      Registered with <strong>PSEB</strong> (qualifies for <strong>0.25%</strong> export tax rate under Sec 154A instead of 1.0%).
                     </span>
                   </label>
                 )}
 
                 <div className="space-y-3">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    2. Wealth &amp; Asset Reconciliation Context
+                    2. Wealth Statement Reconciliation Context (Form 116)
                   </h3>
                   <div className="grid sm:grid-cols-2 gap-4">
                     <label
                       className={`p-4 rounded-xl border-2 cursor-pointer transition-all flex items-start gap-3.5 ${
                         profile.has_prior_return
                           ? 'border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/25'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 hover:border-slate-300 dark:hover:border-slate-700'
+                          : 'border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       <input
@@ -1968,15 +2034,11 @@ export default function App() {
                       />
                       <div>
                         <div className="flex items-center gap-2">
-                          <FileCheck2
-                            className={`w-4 h-4 ${
-                              profile.has_prior_return ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
-                            }`}
-                          />
+                          <FileCheck2 className="w-4 h-4 text-emerald-600" />
                           <p className="font-bold text-sm">I have last year&apos;s FBR Tax Return</p>
                         </div>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                          Upload it next so Taxly automatically reconciles your Opening &amp; Closing Net Assets.
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                          Extracts previous Closing Net Assets as this year&apos;s Opening Wealth.
                         </p>
                       </div>
                     </label>
@@ -1985,7 +2047,7 @@ export default function App() {
                       className={`p-4 rounded-xl border-2 cursor-pointer transition-all flex items-start gap-3.5 ${
                         profile.has_property_transaction
                           ? 'border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/25'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 hover:border-slate-300 dark:hover:border-slate-700'
+                          : 'border-slate-200 dark:border-slate-800'
                       }`}
                     >
                       <input
@@ -1996,17 +2058,11 @@ export default function App() {
                       />
                       <div>
                         <div className="flex items-center gap-2">
-                          <Landmark
-                            className={`w-4 h-4 ${
-                              profile.has_property_transaction
-                                ? 'text-emerald-600 dark:text-emerald-400'
-                                : 'text-slate-400'
-                            }`}
-                          />
+                          <Landmark className="w-4 h-4 text-emerald-600" />
                           <p className="font-bold text-sm">I bought or sold Property / Assets</p>
                         </div>
-                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
-                          Includes plots, houses, or vehicles, plus any Section 236C / 236K tax paid at transfer.
+                        <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                          Includes Section 236C / 236K advance tax paid at transfer.
                         </p>
                       </div>
                     </label>
@@ -2018,21 +2074,49 @@ export default function App() {
                     onClick={() => setStep(2)}
                     className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-6 py-3 rounded-xl flex items-center gap-2 shadow-sm transition"
                   >
-                    Continue to Document Checklist <ArrowRight className="w-4 h-4" />
+                    Continue to Documents <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
               </div>
             )}
 
-            {/* STEP 2: DYNAMIC DOCUMENT CHECKLIST & UPLOAD */}
+            {/* STEP 2: DOCUMENT UPLOAD + FREE SIMULATED PREVIEW VS PAID EXTRACTION */}
             {step === 2 && (
               <div className="bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-6">
                 <div className="border-b border-slate-100 dark:border-slate-800 pb-4">
-                  <h2 className="text-xl font-extrabold">Your Tailored Document Checklist ({profile.tax_year})</h2>
+                  <h2 className="text-xl font-extrabold">Upload Your Tax Documents ({profile.tax_year})</h2>
                   <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                    Upload these PDFs one by one or together. Taxly extracts income, WHT paid (including mobile &amp; utility bills), bank living expenses, and opening wealth.
+                    {isPaid
+                      ? 'Your Gemini API document extraction is active. Source PDFs are deleted once you confirm your figures.'
+                      : 'Privacy Notice: Free-tier uploads are NOT processed by AI, NOT extracted, and NOT stored. You can view a simulated preview or subscribe to extract your real documents.'}
                   </p>
                 </div>
+
+                {!isPaid && (
+                  <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1 max-w-xl">
+                      <p className="text-xs font-bold text-amber-950 dark:text-amber-200">
+                        You are on the Free Tier (Simulated Preview Only)
+                      </p>
+                      <p className="text-xs text-amber-900/80 dark:text-amber-300/80">
+                        To extract your actual PDFs with Gemini API, calculate your return, and unlock the IRIS guide, activate{' '}
+                        <strong>
+                          {neededTier === 'extended' ? 'Extended (PKR 400/yr)' : 'Standard (PKR 200/yr)'}
+                        </strong>
+                        .
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => handleSubscribeTier(neededTier)}
+                      disabled={Boolean(upgradingTier)}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-4 py-2.5 rounded-xl shrink-0"
+                    >
+                      {upgradingTier
+                        ? 'Activating...'
+                        : `Subscribe (${neededTier === 'extended' ? 'PKR 400' : 'PKR 200'}/yr)`}
+                    </button>
+                  </div>
+                )}
 
                 {errorMsg && (
                   <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-center gap-2">
@@ -2051,24 +2135,22 @@ export default function App() {
                       </span>
                       <div>
                         <p className="text-xs font-bold">{doc.title}</p>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                          {doc.why}
-                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">{doc.why}</p>
                       </div>
                     </div>
                   ))}
                 </div>
 
-                <label className="border-2 border-dashed border-emerald-300 dark:border-emerald-800 bg-emerald-50/30 dark:bg-emerald-950/20 hover:bg-emerald-50/70 dark:hover:bg-emerald-950/40 rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer transition">
+                <label className="border-2 border-dashed border-emerald-300 dark:border-emerald-800 bg-emerald-50/30 dark:bg-emerald-950/20 hover:bg-emerald-50/70 rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer transition">
                   <div className="p-3 rounded-2xl bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-400 mb-3">
                     <Upload className="w-7 h-7" />
                   </div>
                   <span className="font-bold text-sm text-emerald-950 dark:text-emerald-200 flex items-center gap-1.5">
                     <Plus className="w-4 h-4" />
-                    {statementFiles.length > 0 ? 'Add More Financial PDFs' : 'Select Financial PDFs to Upload'}
+                    {statementFiles.length > 0 ? 'Add More PDFs' : 'Select Financial PDFs'}
                   </span>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 mt-1 text-center max-w-md">
-                    Upload Bank Statements, Salary Certificates, Mobile/Utility WHT Certs, PRC Slips, Prior Returns, or Property Deeds
+                  <span className="text-xs text-slate-500 mt-1 text-center max-w-md">
+                    Bank Statements, Salary Certificates, Mobile/Utility WHT Certs, PRC Slips, or Prior Returns
                   </span>
                   <input type="file" accept=".pdf" multiple onChange={handleAddFiles} className="hidden" />
                 </label>
@@ -2077,14 +2159,14 @@ export default function App() {
                   <div className="bg-slate-50 dark:bg-slate-950 p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <p className="text-xs font-bold">
-                        Attached Documents ({statementFiles.length} PDF{statementFiles.length > 1 ? 's' : ''})
+                        Selected Documents ({statementFiles.length} PDF{statementFiles.length > 1 ? 's' : ''})
                       </p>
                       <button
                         type="button"
                         onClick={() => setStatementFiles([])}
-                        className="text-xs font-semibold text-red-600 dark:text-red-400 hover:underline flex items-center gap-1"
+                        className="text-xs font-semibold text-red-600 hover:underline flex items-center gap-1"
                       >
-                        <Trash2 className="w-3.5 h-3.5" /> Clear All
+                        <Trash2 className="w-3.5 h-3.5" /> Clear
                       </button>
                     </div>
 
@@ -2095,17 +2177,14 @@ export default function App() {
                           className="px-3.5 py-2.5 flex items-center justify-between text-xs"
                         >
                           <div className="flex items-center gap-2.5 truncate pr-2">
-                            <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <FileText className="w-4 h-4 text-emerald-600 shrink-0" />
                             <span className="font-semibold truncate">{f.name}</span>
-                            <span className="text-slate-400 shrink-0 tabular-nums">
-                              ({(f.size / 1024).toFixed(0)} KB)
-                            </span>
+                            <span className="text-slate-400 shrink-0">({(f.size / 1024).toFixed(0)} KB)</span>
                           </div>
                           <button
                             type="button"
                             onClick={() => handleRemoveFile(idx)}
-                            title="Remove file"
-                            className="p-1 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/50 transition"
+                            className="p-1 text-slate-400 hover:text-red-600"
                           >
                             <X className="w-4 h-4" />
                           </button>
@@ -2118,7 +2197,7 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                   <button
                     onClick={() => setStep(1)}
-                    className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-semibold text-sm px-4 py-2 rounded-xl flex items-center gap-1.5"
+                    className="text-slate-600 dark:text-slate-400 font-semibold text-sm px-4 py-2 rounded-xl flex items-center gap-1.5"
                   >
                     <ArrowLeft className="w-4 h-4" /> Back
                   </button>
@@ -2126,43 +2205,46 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       onClick={() => {
+                        setIsSimulatedPreview(false);
                         setExtractedKeys([]);
                         setExtractionSummary('');
-                        setStep3Filter('all');
                         setStep(3);
                       }}
-                      className="text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-4 py-3 rounded-xl transition"
+                      className="text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-4 py-3 rounded-xl"
                     >
-                      Skip Upload — Enter Manually
+                      Enter Figures Manually
                     </button>
 
-                    <button
-                      onClick={handleExtractDocs}
-                      disabled={loading || statementFiles.length === 0}
-                      className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold px-6 py-3 rounded-xl flex items-center gap-2 shadow-sm transition"
-                    >
-                      <Sparkles className="w-4 h-4" />
-                      {loading
-                        ? 'AI Extracting Figures & Expenses...'
-                        : `Extract Data from ${statementFiles.length} PDF${statementFiles.length === 1 ? '' : 's'}`}
-                    </button>
+                    {isPaid ? (
+                      <button
+                        onClick={handleExtractDocs}
+                        disabled={loading || statementFiles.length === 0}
+                        className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold px-6 py-3 rounded-xl flex items-center gap-2 shadow-sm transition"
+                      >
+                        <Sparkles className="w-4 h-4" />
+                        {loading ? 'Extracting via Gemini API...' : `Extract ${statementFiles.length} PDF(s)`}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={handleRunSimulatedFreePreview}
+                        className="bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white font-semibold px-5 py-3 rounded-xl flex items-center gap-2 transition"
+                      >
+                        <Eye className="w-4 h-4 text-emerald-400" /> View Simulated Extraction Preview (Free)
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
             )}
 
-            {/* STEP 3: FULL REVIEW, FIX WRONG EXTRACTIONS & FILL MISSING FIELDS */}
+            {/* STEP 3: VERIFY & EDIT FIGURES */}
             {step === 3 && (
               <div className="bg-white dark:bg-slate-900 p-6 sm:p-8 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-6">
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
                   <div>
-                    <h2 className="text-xl font-extrabold">
-                      Verify, Edit &amp; Complete Your Annual Figures ({profile.tax_year})
-                    </h2>
+                    <h2 className="text-xl font-extrabold">Verify &amp; Confirm Your Figures ({profile.tax_year})</h2>
                     <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                      {extractedKeys.length > 0
-                        ? `Taxly extracted ${extractedKeys.length} fields (highlighted in green). Type directly into any box to correct a figure or fill in missing items.`
-                        : 'Enter your annual PKR amounts below to generate your reconciled return.'}
+                      Confirm every number below before our deterministic Python tax engine computes your return.
                     </p>
                   </div>
 
@@ -2170,8 +2252,8 @@ export default function App() {
                     <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-xl text-xs font-semibold">
                       {[
                         ['all', 'All Fields'],
-                        ['extracted', `Extracted (${extractedKeys.length})`],
-                        ['missing', 'Manual / Missing'],
+                        ['extracted', `Pre-Filled (${extractedKeys.length})`],
+                        ['missing', 'Manual'],
                       ].map(([key, label]) => (
                         <button
                           key={key}
@@ -2180,7 +2262,7 @@ export default function App() {
                           className={`px-3 py-1.5 rounded-lg transition ${
                             step3Filter === key
                               ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                              : 'text-slate-600 dark:text-slate-400'
                           }`}
                         >
                           {label}
@@ -2191,11 +2273,41 @@ export default function App() {
                 </div>
 
                 {extractionSummary && (
-                  <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-200 flex items-start gap-2.5">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                    <div>
-                      <strong>AI Extraction Summary:</strong> {extractionSummary}
+                  <div
+                    className={`p-4 rounded-xl border text-xs flex items-start gap-2.5 ${
+                      isSimulatedPreview
+                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-200'
+                        : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-950 dark:text-emerald-200'
+                    }`}
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>{extractionSummary}</div>
+                  </div>
+                )}
+
+                {(!isPaid || needsUpgradeToExtended) && (
+                  <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-600 flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1 max-w-xl">
+                      <p className="text-sm font-extrabold text-emerald-950 dark:text-emerald-200">
+                        {needsUpgradeToExtended
+                          ? 'Upgrade to Extended (PKR 400/year) for Multi-Source / Rental / Agri Returns'
+                          : `Subscribe to ${
+                              neededTier === 'extended' ? 'Extended (PKR 400/year)' : 'Standard (PKR 200/year)'
+                            } to Calculate & Prepare Your Return`}
+                      </p>
+                      <p className="text-xs text-emerald-900/80 dark:text-emerald-300/80">
+                        Includes deterministic Form 114(1) &amp; Form 116 preparation, step-by-step IRIS guide, 1 revision, and personalised tax-saving tips.
+                      </p>
                     </div>
+                    <button
+                      onClick={() => handleSubscribeTier(neededTier)}
+                      disabled={Boolean(upgradingTier)}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-5 py-3 rounded-xl shadow-sm"
+                    >
+                      {upgradingTier
+                        ? 'Activating...'
+                        : `Unlock ${neededTier === 'extended' ? 'Extended — PKR 400' : 'Standard — PKR 200'}`}
+                    </button>
                   </div>
                 )}
 
@@ -2209,7 +2321,7 @@ export default function App() {
                   {profile.has_salary && (
                     <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-3.5">
                       <h3 className="font-bold text-sm flex items-center gap-2">
-                        <Briefcase className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> Salaried Income &amp; Employer WHT
+                        <Briefcase className="w-4 h-4 text-emerald-600" /> Salaried Income &amp; Employer WHT
                       </h3>
                       {renderNumericField('Annual Gross Salary', 'annual_salary', 'IRIS Code 1000 (Sec 12)')}
                       {renderNumericField('Tax Deducted by Employer (Sec 149)', 'wht_salary_sec149', 'IRIS Code 920100')}
@@ -2219,28 +2331,28 @@ export default function App() {
                   {profile.has_freelance && (
                     <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-3.5">
                       <h3 className="font-bold text-sm flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> Freelance &amp; IT Exports (Sec 154A)
+                        <Sparkles className="w-4 h-4 text-emerald-600" /> Freelance &amp; IT Exports (Sec 154A)
                       </h3>
                       {renderNumericField('Foreign IT Export Remittances', 'freelance_export_income', 'IRIS Code 640001')}
                       {renderNumericField('Tax Withheld by Bank on PRC', 'wht_freelance_sec154a', '0.25% PSEB / 1% Non-PSEB')}
-                      {renderNumericField('Local Pakistani Freelance Income', 'freelance_local_income', 'Normal slab regime')}
+                      {renderNumericField('Local Pakistani Freelance Income', 'freelance_local_income')}
                     </div>
                   )}
 
                   {profile.has_rental && (
                     <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-3.5">
                       <h3 className="font-bold text-sm flex items-center gap-2">
-                        <Home className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> Rental Property Income (Sec 15)
+                        <Home className="w-4 h-4 text-emerald-600" /> Rental Property Income (Sec 15)
                       </h3>
                       {renderNumericField('Annual Gross Rent Received', 'annual_rental_income', '20% repair deduction auto-applied')}
-                      {renderNumericField('Provincial / Municipal Property Tax Paid', 'property_tax_paid')}
+                      {renderNumericField('Provincial Property Tax Paid', 'property_tax_paid')}
                     </div>
                   )}
 
                   {profile.has_agri && (
                     <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-3.5">
                       <h3 className="font-bold text-sm flex items-center gap-2">
-                        <Sprout className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> Agricultural Income (Sec 41)
+                        <Sprout className="w-4 h-4 text-emerald-600" /> Agricultural Income (Sec 41)
                       </h3>
                       {renderNumericField('Annual Agricultural Income (Exempt)', 'agricultural_income', 'IRIS Code 6100')}
                     </div>
@@ -2248,7 +2360,7 @@ export default function App() {
 
                   <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/50 space-y-3.5">
                     <h3 className="font-bold text-sm flex items-center gap-2">
-                      <Landmark className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> Opening Wealth &amp; Bank Profit
+                      <Landmark className="w-4 h-4 text-emerald-600" /> Opening Wealth &amp; Bank Profit
                     </h3>
                     {renderNumericField('Net Assets on June 30 Last Year', 'opening_wealth', 'IRIS Form 116 Code 703001')}
                     {renderNumericField('Annual Bank Profit / Savings Return', 'bank_profit_income')}
@@ -2268,14 +2380,7 @@ export default function App() {
                 </div>
 
                 <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 space-y-3.5">
-                  <div>
-                    <h3 className="font-bold text-sm">
-                      Annual Personal &amp; Household Living Expenses (Form 116 Outflows)
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Review bank-extracted expense categories or enter missing household expenses so Form 116 Closing Wealth reconciles accurately.
-                    </p>
-                  </div>
+                  <h3 className="font-bold text-sm">Annual Personal &amp; Household Expenses (Form 116 Outflows)</h3>
                   <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-3.5">
                     {renderNumericField('Household & Groceries', 'expense_household_groceries')}
                     {renderNumericField('Electricity, Gas & Internet', 'expense_utilities_bills')}
@@ -2299,29 +2404,29 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                   <button
                     onClick={() => setStep(2)}
-                    className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-semibold text-sm px-4 py-2 rounded-xl flex items-center gap-1.5"
+                    className="text-slate-600 dark:text-slate-400 font-semibold text-sm px-4 py-2 rounded-xl flex items-center gap-1.5"
                   >
                     <ArrowLeft className="w-4 h-4" /> Back to Documents
                   </button>
                   <button
-                    onClick={() => handleAnalyze()}
-                    disabled={loading}
+                    onClick={handleAnalyze}
+                    disabled={loading || !isPaid || needsUpgradeToExtended}
                     className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold px-6 py-3 rounded-xl flex items-center gap-2 shadow-sm transition"
                   >
                     <Calculator className="w-4 h-4" />
-                    {loading ? 'Generating IRIS 2.0 Return...' : 'Generate Complete Return & Tax Tips'}
+                    {loading ? 'Calculating via Python Tax Engine...' : 'Calculate Return & Prepare IRIS Guide'}
                   </button>
                 </div>
               </div>
             )}
 
-            {/* STEP 4: RESULTS, SAVE DRAFT, FINALIZE & LOCK RETURN */}
+            {/* STEP 4: PREPARED RETURN, WEALTH STATEMENT & IRIS WALKTHROUGH */}
             {step === 4 && result && kpiSummary && (
               <div className="space-y-6">
-                {/* ACTION BAR: EDIT, SAVE DRAFT, FINALIZE RETURN */}
+                {/* ACTION BAR */}
                 <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 no-print">
                   <div className="flex items-center gap-2.5">
                     <span className="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800">
@@ -2329,66 +2434,66 @@ export default function App() {
                     </span>
                     {filedReturnForSelectedYear && !isRevisedReturn ? (
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 px-3 py-1 rounded-lg">
-                        <BadgeCheck className="w-4 h-4" /> Filed &amp; Locked
+                        <BadgeCheck className="w-4 h-4" /> Finalized
                       </span>
                     ) : isRevisedReturn ? (
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/70 border border-purple-200 dark:border-purple-800 px-3 py-1 rounded-lg">
-                        <RotateCcw className="w-3.5 h-3.5" /> Revised Return (Sec 114(6))
+                        <RotateCcw className="w-3.5 h-3.5" /> Revision (1/1)
                       </span>
                     ) : (
-                      <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
-                        Unfinalized Calculation
-                      </span>
+                      <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">Draft Return</span>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => setStep(3)}
-                      className="text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition"
+                      className="text-xs font-semibold bg-slate-100 dark:bg-slate-800 px-3.5 py-2 rounded-xl flex items-center gap-1.5"
                     >
                       <Edit3 className="w-3.5 h-3.5" /> Edit Numbers
                     </button>
 
-                    <button
-                      onClick={handleSaveReturnDraft}
-                      disabled={savingReturn}
-                      className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-950 border border-emerald-200 dark:border-emerald-800 px-4 py-2 rounded-xl flex items-center gap-1.5 transition"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      {savingReturn ? 'Saving Draft...' : 'Save Return (Draft)'}
-                    </button>
+                    {!isSelectedYearLocked && (
+                      <button
+                        onClick={handleSaveReturnDraft}
+                        disabled={savingReturn}
+                        className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-4 py-2 rounded-xl flex items-center gap-1.5"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        {savingReturn ? 'Saving...' : 'Save Draft'}
+                      </button>
+                    )}
 
                     {isSelectedYearLocked ? (
-                      <button
-                        onClick={() => setIsRevisedReturn(true)}
-                        className="text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 px-4 py-2 rounded-xl flex items-center gap-1.5 transition"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" /> Enable Revised Return (Sec 114(6))
-                      </button>
+                      hasRevisionRemaining && (
+                        <button
+                          onClick={() => setIsRevisedReturn(true)}
+                          className="text-xs font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 px-4 py-2 rounded-xl flex items-center gap-1.5"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" /> Use 1 Included Revision
+                        </button>
+                      )
                     ) : (
                       <button
                         onClick={() => setConfirmFinalizeOpen(true)}
                         disabled={finalizingReturn}
-                        className="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-sm transition"
+                        className="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl flex items-center gap-1.5"
                       >
                         <BadgeCheck className="w-4 h-4" />
-                        {finalizingReturn ? 'Finalizing...' : 'Finalize & Mark as Filed'}
+                        {finalizingReturn ? 'Finalizing...' : 'Finalize Return'}
                       </button>
                     )}
                   </div>
                 </div>
 
-                {/* CONFIRMATION BANNER BEFORE FINALIZING */}
                 {confirmFinalizeOpen && (
                   <div className="p-5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border-2 border-emerald-600 flex flex-wrap items-center justify-between gap-4 no-print">
                     <div className="space-y-1 max-w-xl">
                       <p className="text-sm font-extrabold text-emerald-950 dark:text-emerald-200">
-                        Confirm Finalizing {profile.tax_year} Return?
+                        Finalize {profile.tax_year} Return?
                       </p>
-                      <p className="text-xs text-emerald-900/80 dark:text-emerald-300/80 leading-relaxed">
-                        This saves a permanent snapshot of your return and marks <strong>{profile.tax_year}</strong> as{' '}
-                        <strong>FILED</strong> so duplicate returns for this tax year are prevented.
+                      <p className="text-xs text-emerald-900/80 dark:text-emerald-300/80">
+                        This locks {profile.tax_year} in your history (with 1 revision still available if new documents arrive). Remember to enter these values on FBR IRIS to submit.
                       </p>
                     </div>
                     <div className="flex items-center gap-2.5">
@@ -2401,10 +2506,9 @@ export default function App() {
                       <button
                         onClick={handleFinalizeReturn}
                         disabled={finalizingReturn}
-                        className="text-xs font-bold px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5"
+                        className="text-xs font-bold px-4 py-2 rounded-xl bg-emerald-600 text-white"
                       >
-                        <CheckCircle2 className="w-4 h-4" />
-                        {finalizingReturn ? 'Finalizing...' : 'Yes, Finalize & Lock Return'}
+                        Confirm &amp; Finalize
                       </button>
                     </div>
                   </div>
@@ -2412,15 +2516,9 @@ export default function App() {
 
                 {returnActionMsg && (
                   <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs font-semibold flex items-center justify-between gap-3 no-print">
-                    <span className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      {returnActionMsg}
-                    </span>
-                    <button
-                      onClick={() => setWorkspaceSection('history')}
-                      className="underline font-bold shrink-0"
-                    >
-                      View in Filing History →
+                    <span>{returnActionMsg}</span>
+                    <button onClick={() => setWorkspaceSection('history')} className="underline font-bold shrink-0">
+                      Filing History →
                     </button>
                   </div>
                 )}
@@ -2433,79 +2531,40 @@ export default function App() {
 
                 <div className="grid sm:grid-cols-3 gap-4">
                   <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800">
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Total Tax Chargeable ({result.tax_calculation.tax_year})
-                    </p>
+                    <p className="text-xs font-semibold text-slate-500">Total Tax Chargeable</p>
                     <p className="text-2xl sm:text-3xl font-extrabold mt-1.5 tabular-nums">
                       {formatPKR(kpiSummary.chargeable)}
                     </p>
-                    <p className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 mt-1.5">
-                      {result.tax_calculation.regime_label}
+                    <p className="text-[11px] font-medium text-emerald-600 mt-1.5">
+                      Deterministic Python Engine
                     </p>
                   </div>
 
                   <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800">
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      Total WHT / Advance Tax Paid
-                    </p>
-                    <p className="text-2xl sm:text-3xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 tabular-nums">
+                    <p className="text-xs font-semibold text-slate-500">Total WHT / Advance Tax Paid</p>
+                    <p className="text-2xl sm:text-3xl font-extrabold text-emerald-600 mt-1.5 tabular-nums">
                       {formatPKR(kpiSummary.deducted)}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
-                      Auto-adjusted against final liability
-                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1.5">Adjusted against liability</p>
                   </div>
 
                   <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800">
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      {kpiSummary.refundable > 0 ? 'Net Tax Refundable from FBR' : 'Admitted Tax Payable (PSID)'}
+                    <p className="text-xs font-semibold text-slate-500">
+                      {kpiSummary.refundable > 0 ? 'Excess Tax Credit / Refundable' : 'Admitted Tax Payable (PSID)'}
                     </p>
-                    <p className="text-2xl sm:text-3xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1.5 tabular-nums">
+                    <p className="text-2xl sm:text-3xl font-extrabold text-emerald-600 mt-1.5 tabular-nums">
                       {kpiSummary.refundable > 0 ? formatPKR(kpiSummary.refundable) : formatPKR(kpiSummary.payable)}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
-                      Plan: {result.plan.toUpperCase()}
-                    </p>
+                    <p className="text-[11px] text-slate-500 mt-1.5">Submit directly on FBR IRIS</p>
                   </div>
                 </div>
 
-                {result.tax_calculation.expense_breakdown && (
-                  <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="font-bold text-sm flex items-center gap-2">
-                        <Receipt className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> Categorized Living Expenses (Form 116 Outflows)
-                      </h3>
-                      <span className="text-xs font-extrabold tabular-nums">
-                        Total: {formatPKR(result.tax_calculation.expense_breakdown.total_living_expenses)}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5 text-xs">
-                      {[
-                        ['Groceries', result.tax_calculation.expense_breakdown.household_groceries],
-                        ['Utilities', result.tax_calculation.expense_breakdown.utilities_bills],
-                        ['Rent Paid', result.tax_calculation.expense_breakdown.rent_paid],
-                        ['Fuel/Travel', result.tax_calculation.expense_breakdown.travel_fuel],
-                        ['Edu/Medical', result.tax_calculation.expense_breakdown.education_medical],
-                        ['Other', result.tax_calculation.expense_breakdown.other_personal],
-                      ].map(([label, val]) => (
-                        <div
-                          key={label}
-                          className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800"
-                        >
-                          <p className="text-[11px] text-slate-500">{label}</p>
-                          <p className="font-bold mt-0.5 tabular-nums">{formatPKR(val)}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <div className="bg-emerald-950 text-emerald-50 p-5 rounded-2xl border border-emerald-800">
+                <div className="bg-slate-900 text-slate-100 p-5 rounded-2xl border border-slate-800">
                   <div className="flex items-start gap-3">
                     <ShieldCheck className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
                     <div>
-                      <h3 className="font-bold text-white text-sm">Taxly Statutory Advisory</h3>
-                      <p className="text-sm text-emerald-100/90 mt-1 leading-relaxed">
+                      <h3 className="font-bold text-white text-sm">Plain-Language Return Summary</h3>
+                      <p className="text-sm text-slate-300 mt-1 leading-relaxed">
                         {result.guidance.ai_tax_advisor_summary}
                       </p>
                     </div>
@@ -2515,9 +2574,9 @@ export default function App() {
                 <div className="flex flex-wrap items-center justify-between gap-3 no-print">
                   <div className="flex gap-1.5 bg-slate-200/80 dark:bg-slate-800 p-1 rounded-xl">
                     {[
-                      ['form', isPro ? 'Sample Filled IRIS 2.0 Form' : 'Sample Filled IRIS Form (Locked)'],
-                      ['guide', isPro ? 'Step-by-Step Filing Guide' : 'Filing Guide (2/8 Preview)'],
-                      ['tips', `Legal Tax-Saving Tips (${result.tax_calculation.potential_savings?.length || 1})`],
+                      ['form', 'Pre-Filled IRIS Form 114(1) & 116'],
+                      ['guide', 'Step-by-Step IRIS Filing Guide'],
+                      ['tips', `Legal Tax-Saving Suggestions (${result.tax_calculation.potential_savings?.length || 1})`],
                     ].map(([key, label]) => (
                       <button
                         key={key}
@@ -2525,7 +2584,7 @@ export default function App() {
                         className={`px-4 py-2 rounded-lg text-xs font-semibold transition ${
                           activeTab === key
                             ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                            : 'text-slate-600 dark:text-slate-400'
                         }`}
                       >
                         {label}
@@ -2533,89 +2592,66 @@ export default function App() {
                     ))}
                   </div>
 
-                  {isPro ? (
-                    <button
-                      onClick={() => window.print()}
-                      className="bg-slate-900 dark:bg-emerald-600 hover:bg-slate-800 dark:hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition"
-                    >
-                      <Printer className="w-4 h-4" /> Print / Save Sample Return PDF
-                    </button>
-                  ) : (
-                    <button
-                      onClick={handleUpgradeToPro}
-                      className="bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition"
-                    >
-                      <Crown className="w-4 h-4" /> Unlock Full Return &amp; Export (Rs. 299/yr)
-                    </button>
-                  )}
+                  <button
+                    onClick={() => window.print()}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition"
+                  >
+                    <Printer className="w-4 h-4" /> Print / Save PDF
+                  </button>
                 </div>
 
-                {/* TAB 1: SAMPLE FILLED IRIS FORM */}
-                {activeTab === 'form' &&
-                  (!isPro ? (
-                    <div className="bg-white dark:bg-slate-900 rounded-2xl border-2 border-amber-300 dark:border-amber-700 p-8 text-center space-y-4">
-                      <div className="w-12 h-12 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 flex items-center justify-center mx-auto">
-                        <Lock className="w-6 h-6" />
+                {/* TAB 1: PRE-FILLED IRIS FORM */}
+                {activeTab === 'form' && result.tax_calculation.iris_form_114 && (
+                  <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-800 overflow-hidden">
+                    <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+                      <div>
+                        <h3 className="font-bold">PRE-FILLED FBR IRIS RETURN — FORM 114(1) &amp; WEALTH FORM 116</h3>
+                        <p className="text-xs text-slate-400">
+                          Copy each figure into the matching IRIS field code below and submit on iris.fbr.gov.pk
+                        </p>
                       </div>
-                      <h3 className="text-lg font-bold">
-                        Sample Filled FBR IRIS 2.0 Form 114(1) &amp; Wealth Statement 116
-                      </h3>
-                      <p className="text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
-                        Your exact IRIS field codes, 20% Section 15A property repair deduction, and zero-difference Form 116 Wealth Reconciliation are ready. Upgrade to Taxly Pro to view and download the filled form.
-                      </p>
-                      <button
-                        onClick={handleUpgradeToPro}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm px-6 py-3 rounded-xl inline-flex items-center gap-2"
-                      >
-                        <Crown className="w-4 h-4 text-amber-300" /> Upgrade to Taxly Pro — Rs. 299 / Year
-                      </button>
+                      <span className="text-xs bg-emerald-600 px-2.5 py-1 rounded-md font-semibold">
+                        {result.tax_calculation.tax_year}
+                      </span>
                     </div>
-                  ) : (
-                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-300 dark:border-slate-800 overflow-hidden">
-                      <div className="bg-slate-900 dark:bg-slate-950 text-white px-6 py-4 flex items-center justify-between border-b border-slate-800">
-                        <div>
-                          <h3 className="font-bold">SAMPLE FBR IRIS 2.0 RETURN — FORM 114(1) &amp; WEALTH FORM 116</h3>
-                          <p className="text-xs text-slate-300">Tax Year: {result.tax_calculation.tax_year}</p>
-                        </div>
-                        <span className="text-xs bg-emerald-600 px-2.5 py-1 rounded-md font-semibold">PRO VERIFIED</span>
-                      </div>
-                      <div className="p-6 space-y-6 overflow-x-auto">
-                        <table className="w-full text-sm border-collapse">
-                          <thead>
-                            <tr className="bg-slate-100 dark:bg-slate-950 text-left text-xs text-slate-600 dark:text-slate-400 border-y border-slate-200 dark:border-slate-800">
-                              <th className="py-2.5 px-3">IRIS Code</th>
-                              <th className="py-2.5 px-3">Description / Statutory Head</th>
-                              <th className="py-2.5 px-3 text-right">Amount (PKR)</th>
+                    <div className="p-6 space-y-6 overflow-x-auto">
+                      <table className="w-full text-sm border-collapse">
+                        <thead>
+                          <tr className="bg-slate-100 dark:bg-slate-950 text-left text-xs text-slate-600 dark:text-slate-400 border-y border-slate-200 dark:border-slate-800">
+                            <th className="py-2.5 px-3">IRIS Code</th>
+                            <th className="py-2.5 px-3">Description / Statutory Head</th>
+                            <th className="py-2.5 px-3 text-right">Amount (PKR)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                          {[
+                            ['1000', 'Income from Salary (Section 12)', result.tax_calculation.iris_form_114.code_1000_salary],
+                            ['2000', 'Gross Rent from Property (Section 15)', result.tax_calculation.iris_form_114.code_2000_property_gross],
+                            ['2031', 'Less: 1/5th (20%) Repair Allowance (Section 15A)', -result.tax_calculation.iris_form_114.code_2031_repair_allowance_20pct],
+                            ['2099', 'Net Income from Property', result.tax_calculation.iris_form_114.code_2099_property_net],
+                            ['4000', 'Capital Gain on Immovable Property (Section 37)', result.tax_calculation.iris_form_114.code_4000_capital_gain_property_sec37],
+                            ['640001', 'IT / Software Export Receipts (Section 154A FTR)', result.tax_calculation.iris_form_114.code_640001_freelance_export_154a],
+                            ['6100', 'Agricultural Income — Exempt (Section 41)', result.tax_calculation.iris_form_114.code_6100_agricultural_exempt_sec41],
+                            ['9000', 'Less: Zakat Paid (Section 60)', -result.tax_calculation.iris_form_114.code_9000_zakat_deduction_sec60],
+                            ['9100', 'Total Normal Taxable Income', result.tax_calculation.iris_form_114.code_9100_normal_taxable_income],
+                            ['9200', 'Normal Income Tax (Slab Rate)', result.tax_calculation.iris_form_114.code_9200_normal_income_tax],
+                            ['9301', 'Less: Tax Credit on Donations (Section 61)', -result.tax_calculation.iris_form_114.code_9301_tax_credit_donations_sec61],
+                            ['9302', 'Less: Tax Credit on Pension Fund (Section 63)', -result.tax_calculation.iris_form_114.code_9302_tax_credit_pension_sec63],
+                            ['9201', 'Final Tax on IT Exports (Section 154A)', result.tax_calculation.iris_form_114.code_9201_export_tax_154a],
+                            ['9204', 'Capital Gains Tax on Property (Section 37)', result.tax_calculation.iris_form_114.code_9204_capital_gains_tax],
+                            ['920000', 'Total Tax Chargeable', result.tax_calculation.iris_form_114.code_920000_total_tax_chargeable],
+                            ['920100', 'Less: Withholding / Advance Tax Deducted', -result.tax_calculation.iris_form_114.code_920100_total_tax_deducted_wht],
+                          ].map(([code, desc, val]) => (
+                            <tr key={code}>
+                              <td className="py-2.5 px-3 font-mono text-xs text-slate-500">{code}</td>
+                              <td className="py-2.5 px-3">{desc}</td>
+                              <td className="py-2.5 px-3 text-right font-semibold tabular-nums">{formatPKR(val)}</td>
                             </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                            {[
-                              ['1000', 'Income from Salary (Section 12)', result.tax_calculation.iris_form_114.code_1000_salary],
-                              ['2000', 'Gross Rent from Property (Section 15)', result.tax_calculation.iris_form_114.code_2000_property_gross],
-                              ['2031', 'Less: 1/5th (20%) Repair Allowance (Section 15A)', -result.tax_calculation.iris_form_114.code_2031_repair_allowance_20pct],
-                              ['2099', 'Net Income from Property', result.tax_calculation.iris_form_114.code_2099_property_net],
-                              ['4000', 'Capital Gain on Immovable Property (Section 37)', result.tax_calculation.iris_form_114.code_4000_capital_gain_property_sec37],
-                              ['640001', 'IT / Software Export Receipts (Section 154A FTR)', result.tax_calculation.iris_form_114.code_640001_freelance_export_154a],
-                              ['6100', 'Agricultural Income — Exempt (Section 41)', result.tax_calculation.iris_form_114.code_6100_agricultural_exempt_sec41],
-                              ['9000', 'Less: Zakat Paid (Section 60)', -result.tax_calculation.iris_form_114.code_9000_zakat_deduction_sec60],
-                              ['9100', 'Total Normal Taxable Income', result.tax_calculation.iris_form_114.code_9100_normal_taxable_income],
-                              ['9200', 'Normal Income Tax (Slab Rate)', result.tax_calculation.iris_form_114.code_9200_normal_income_tax],
-                              ['9301', 'Less: Tax Credit on Donations (Section 61)', -result.tax_calculation.iris_form_114.code_9301_tax_credit_donations_sec61],
-                              ['9302', 'Less: Tax Credit on Pension Fund (Section 63)', -result.tax_calculation.iris_form_114.code_9302_tax_credit_pension_sec63],
-                              ['9201', 'Final Tax on IT Exports (Section 154A)', result.tax_calculation.iris_form_114.code_9201_export_tax_154a],
-                              ['9204', 'Capital Gains Tax on Property (Section 37)', result.tax_calculation.iris_form_114.code_9204_capital_gains_tax],
-                              ['920000', 'Total Tax Chargeable', result.tax_calculation.iris_form_114.code_920000_total_tax_chargeable],
-                              ['920100', 'Less: Withholding / Advance Tax Deducted', -result.tax_calculation.iris_form_114.code_920100_total_tax_deducted_wht],
-                            ].map(([code, desc, val]) => (
-                              <tr key={code} className="hover:bg-slate-50/70 dark:hover:bg-slate-950/60">
-                                <td className="py-2.5 px-3 font-mono text-xs text-slate-500">{code}</td>
-                                <td className="py-2.5 px-3">{desc}</td>
-                                <td className="py-2.5 px-3 text-right font-semibold tabular-nums">{formatPKR(val)}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
+                          ))}
+                        </tbody>
+                      </table>
 
+                      {result.tax_calculation.iris_wealth_form_116 && (
                         <table className="w-full text-sm border-collapse">
                           <thead>
                             <tr className="bg-slate-100 dark:bg-slate-950 text-left text-xs text-slate-600 dark:text-slate-400 border-y border-slate-200 dark:border-slate-800">
@@ -2628,13 +2664,13 @@ export default function App() {
                             {[
                               ['703001', 'Net Assets Previous Year (Opening Wealth)', result.tax_calculation.iris_wealth_form_116.code_703001_opening_wealth],
                               ['7031', 'Add: Total Inflows (Salary + Export + Rent + Agri + Capital Gain)', result.tax_calculation.iris_wealth_form_116.code_7031_total_inflows],
-                              ['7089', 'Less: Categorized Personal Living Expenses (Bank Outflows)', -result.tax_calculation.iris_wealth_form_116.code_7089_personal_expenses],
+                              ['7089', 'Less: Personal Living Expenses', -result.tax_calculation.iris_wealth_form_116.code_7089_personal_expenses],
                               ['7099', 'Less: Total Outflows (Living Expenses + Taxes + Zakat)', -result.tax_calculation.iris_wealth_form_116.code_7099_total_outflows],
                               ['7010', 'Memo: Immovable Property Purchased During Year', result.tax_calculation.iris_wealth_form_116.code_7010_property_purchased_asset],
                               ['703002', 'Net Assets Current Year (Closing Wealth)', result.tax_calculation.iris_wealth_form_116.code_703002_closing_wealth],
                               ['703003', 'Unreconciled Difference (Must be 0)', 0],
                             ].map(([code, desc, val]) => (
-                              <tr key={code} className="hover:bg-slate-50/70 dark:hover:bg-slate-950/60">
+                              <tr key={code}>
                                 <td className="py-2.5 px-3 font-mono text-xs text-slate-500">{code}</td>
                                 <td className="py-2.5 px-3">{desc}</td>
                                 <td className="py-2.5 px-3 text-right font-bold tabular-nums">{formatPKR(val)}</td>
@@ -2642,9 +2678,10 @@ export default function App() {
                             ))}
                           </tbody>
                         </table>
-                      </div>
+                      )}
                     </div>
-                  ))}
+                  </div>
+                )}
 
                 {/* TAB 2: STEP-BY-STEP GUIDE */}
                 {activeTab === 'guide' && (
@@ -2655,20 +2692,20 @@ export default function App() {
                         key={idx}
                         className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-start gap-3"
                       >
-                        <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
                         <p className="text-sm">{stepText}</p>
                       </div>
                     ))}
                   </div>
                 )}
 
-                {/* TAB 3: LEGAL TAX-SAVING TIPS */}
+                {/* TAB 3: LEGAL TAX-SAVING SUGGESTIONS */}
                 {activeTab === 'tips' && (
                   <div className="space-y-4">
-                    {(result.tax_calculation.potential_savings || [FALLBACK_GENERIC_TIP]).map((tip, idx) => (
+                    {(result.tax_calculation.potential_savings || [GENERIC_FREE_TIP]).map((tip, idx) => (
                       <div
                         key={tip.id || idx}
-                        className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-emerald-400 dark:hover:border-emerald-600 flex flex-wrap items-start justify-between gap-4 transition"
+                        className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-start justify-between gap-4"
                       >
                         <div className="max-w-2xl">
                           <span className="text-xs font-bold bg-emerald-50 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-md">
