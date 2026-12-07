@@ -9,6 +9,7 @@ import {
   HelpCircle, MessageSquareWarning
 } from 'lucide-react';
 import { supabase } from './supabaseClient';
+import { Analytics } from '@vercel/analytics/react';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
@@ -2731,6 +2732,7 @@ export default function App() {
           </main>
         )}
       </div>
+      <Analytics />
     </div>
   );
 }
