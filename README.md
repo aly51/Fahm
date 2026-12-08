@@ -387,3 +387,11 @@ If you find Fahm useful, consider giving the repository a star ⭐ on GitHub.
 
 ---
 Made with ❤️ for Pakistani taxpayers.
+
+Copyright (c) 2026 Zain Ali. All Rights Reserved.
+
+This repository and its source code are proprietary.
+No permission is granted to use, copy, modify, distribute,
+or sublicense any part of this software without prior
+written permission from the copyright owner.
+
