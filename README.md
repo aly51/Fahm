@@ -9,6 +9,7 @@ Fahm simplifies the process of understanding, calculating, and preparing persona
 ## 🌐 Live Application
 
 **Try Fahm:** [https://taxly-iota.vercel.app/](https://taxly-iota.vercel.app/)
+*Note: It is hosted on free tier of vercel so it takes a few minutes to spin up. So, if you try to sign up and it says failed to fetch try again after a few minutes and it should work and also you can select the tier for you account without any payment just click on the tier and it will get subscribed. Thank you for your understanding.*
 
 Explore the deployed application to experience its tax preparation workflow and features.
 ---
